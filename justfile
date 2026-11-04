@@ -7,3 +7,7 @@ sync:
 
 freeze:
      .venv/bin/python -m pip freeze > requirements.txt
+
+lint:
+    .venv/bin/python -m ruff check --fix .
+    .venv/bin/python -m ruff format .
