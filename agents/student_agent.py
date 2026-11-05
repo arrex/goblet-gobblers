@@ -1,5 +1,6 @@
 import time
 from math import inf
+from typing import Optional, Tuple
 
 import numpy as np
 from numpy.typing import NDArray
@@ -19,6 +20,9 @@ class StudentAgent(Agent):
         super().__init__()
         self.name = "StudentAgent"
 
+        # config consts
+        self.MINIMAX_DEPTH = 2
+
     def step(
         self,
         board: NDArray[np.int8],
@@ -34,25 +38,63 @@ class StudentAgent(Agent):
         """
         _start = time.perf_counter()
 
-        next_moves = helpers.get_valid_moves(board, reserves, player, True)
-        best_score, best_move = -inf, next_moves[0]
-
-        # only look 1 layer deep
-        for move in next_moves:
-            # play the move to get new state
-            new_board, new_reserves = helpers.copy_state(board, reserves)
-            helpers.execute_move(new_board, new_reserves, player, move, True)
-
-            # evaluate new state
-            score = self.eval(new_board, player)
-            if score > best_score:
-                best_score, best_move = score, move
+        # run minimax
+        best_move, _ = self.minimax(board, reserves, player, opponent, True, 0)
 
         return best_move
 
-    def eval(self, board: NDArray[np.int8], player: int) -> float:
+    def minimax(
+        self,
+        board: NDArray[np.int8],
+        reserves: NDArray[np.int8],
+        player: int,
+        opponent: int,
+        max_turn: bool,
+        depth: int,
+    ) -> Tuple[Optional[Move], float]:
+        curr = player if max_turn else opponent
+
+        # reached max depth
+        if depth == self.MINIMAX_DEPTH:
+            return None, self.eval(board, player, opponent)
+
+        # get legal moves
+        moves = helpers.get_valid_moves(board, reserves, curr, True)
+        if not moves:
+            score = -inf if max_turn else inf
+            return None, score
+
+        best_score, best_move = -inf if max_turn else inf, None
+        for move in moves:
+            # apply move to get new state
+            new_board, new_reserves = helpers.copy_state(board, reserves)
+            helpers.execute_move(new_board, new_reserves, curr, move, True)
+
+            # check for win condition
+            winner = helpers.check_winner(new_board, curr)
+            if winner == player:
+                score = inf
+            elif winner == opponent:
+                score = -inf
+            else:
+                # recursively run minimax on next layer
+                _, score = self.minimax(
+                    new_board, new_reserves, player, opponent, not max_turn, depth + 1
+                )
+
+            # compare to best seen so far
+            if (
+                not best_move
+                or (max_turn and score > best_score)
+                or (not max_turn and score < best_score)
+            ):
+                best_score, best_move = score, move
+
+        return best_move, best_score
+
+    def eval(self, board: NDArray[np.int8], player: int, opponent: int) -> float:
         owners, _ = helpers.top_view(board)
-        score = 0.0
+        score = 0
         weights = [0, 1, 10, 100, inf]
 
         for line in helpers.LINES[WIN_LENGTH]:
@@ -64,9 +106,9 @@ class StudentAgent(Agent):
 
                 if owner == player:
                     me += 1
-                else:
+                elif owner == opponent:
                     them += 1
 
-                score += weights[me] - weights[them]
+            score += weights[me] - weights[them]
 
         return score
