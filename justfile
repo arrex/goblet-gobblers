@@ -1,13 +1,42 @@
+DEFAULT_AGENT := "random_agent"
+
+
 dev:
     python3.11 -m venv .venv
     .venv/bin/python -m pip install -r requirements.txt
 
+
 sync:
     .venv/bin/python -m pip install -r requirements.txt
+
 
 freeze:
      .venv/bin/python -m pip freeze > requirements.txt
 
+
 lint:
     .venv/bin/python -m ruff check --fix .
     .venv/bin/python -m ruff format .
+
+
+play agent=DEFAULT_AGENT:
+    .venv/bin/python simulator.py --player_1 human_agent --player_2 {{agent}} --display
+
+
+simulate agent=DEFAULT_AGENT:
+    .venv/bin/python simulator.py --player_1 student_agent --player_2 {{agent}}
+
+
+display agent=DEFAULT_AGENT:
+    .venv/bin/python simulator.py --player_1 student_agent --player_2 {{agent}} --display
+
+
+# strict autoplay only allowed on specific machines
+autoplay strict="false" agent=DEFAULT_AGENT:
+    .venv/bin/python simulator.py --player_1 student_agent --player_2 {{agent}} --autoplay \
+    {{ if strict == "true" { "--strict" } else { "" } }}
+
+
+# todo: provide baseline default to prev param once we have 1st iter impl
+backtest strict="false" prev="todo":
+    just autoplay {{strict}} {{prev}}
