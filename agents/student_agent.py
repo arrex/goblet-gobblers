@@ -21,7 +21,7 @@ class StudentAgent(Agent):
         self.name = "StudentAgent"
 
         # config consts
-        self.MINIMAX_DEPTH = 2
+        self.MINIMAX_DEPTH = 3
 
     def step(
         self,
@@ -39,7 +39,7 @@ class StudentAgent(Agent):
         _start = time.perf_counter()
 
         # run minimax
-        best_move, _ = self.minimax(board, reserves, player, opponent, True, 0)
+        best_move, _ = self.minimax(board, reserves, player, opponent, True, 0, -inf, inf)
 
         return best_move
 
@@ -51,6 +51,8 @@ class StudentAgent(Agent):
         opponent: int,
         max_turn: bool,
         depth: int,
+        alpha: float,
+        beta: float,
     ) -> Tuple[Optional[Move], float]:
         curr = player if max_turn else opponent
 
@@ -79,7 +81,7 @@ class StudentAgent(Agent):
             else:
                 # recursively run minimax on next layer
                 _, score = self.minimax(
-                    new_board, new_reserves, player, opponent, not max_turn, depth + 1
+                    new_board, new_reserves, player, opponent, not max_turn, depth + 1, alpha, beta
                 )
 
             # compare to best seen so far
@@ -89,6 +91,15 @@ class StudentAgent(Agent):
                 or (not max_turn and score < best_score)
             ):
                 best_score, best_move = score, move
+
+            # ab pruning
+            if max_turn:
+                alpha = max(best_score, alpha)
+            else:
+                beta = min(best_score, beta)
+
+            if alpha >= beta:
+                break
 
         return best_move, best_score
 
