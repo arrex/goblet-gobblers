@@ -7,7 +7,7 @@ from numpy.typing import NDArray
 
 import helpers
 from agents.agent import Agent
-from constants import WIN_LENGTH
+from constants import LARGE, OBSTACLE, WIN_LENGTH
 from helpers import Move
 from store import register_agent
 
@@ -21,7 +21,7 @@ class StudentAgent(Agent):
         self.name = "StudentAgent"
 
         # config consts
-        self.MINIMAX_DEPTH = 3
+        self.MINIMAX_DEPTH = 2
 
     def step(
         self,
@@ -74,6 +74,8 @@ class StudentAgent(Agent):
 
             # check for win condition
             winner = helpers.check_winner(new_board, curr)
+
+            # compute score
             if winner == player:
                 score = inf
             elif winner == opponent:
@@ -109,6 +111,10 @@ class StudentAgent(Agent):
         weights = [0, 1, 10, 100, inf]
 
         for line in helpers.LINES[WIN_LENGTH]:
+            # skip lines containing obstacle since impossible to win
+            if any(owners[r, c] == OBSTACLE for r, c in line):
+                continue
+
             me = 0
             them = 0
 
