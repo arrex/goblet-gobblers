@@ -28,3 +28,19 @@ class StudentAgent(Agent):
         # move generator and evaluation function must too.
         # TODO: replace with your search. Keep (time.perf_counter() - start) < STEP_TIME_LIMIT - margin.
         return random_move(board, reserves, player)
+
+    def eval(self, board: NDArray[np.int8], player: int) -> float:
+        owners, _ = helpers.top_view(board)
+        score = 0.0
+        weights = [0, 1, 10, 100, inf]
+        for line in helpers.LINES[WIN_LENGTH]:
+            me = 0
+            them = 0
+            for r, c in line:
+                owner = owners[r, c]
+                if owner == player:
+                    me += 1
+                else:
+                    them += 1
+                score += weights[me] - weights[them]
+        return score
