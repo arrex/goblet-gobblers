@@ -106,7 +106,7 @@ class StudentAgent(Agent):
         return best_move, best_score
 
     def eval(self, board: NDArray[np.int8], player: int, opponent: int) -> float:
-        owners, _ = helpers.top_view(board)
+        owners, sizes = helpers.top_view(board)
         score = 0
         weights = [0, 1, 10, 100, inf]
 
@@ -116,16 +116,21 @@ class StudentAgent(Agent):
                 continue
 
             me = 0
-            them = 0
-
+            opp = 0
             for r, c in line:
                 owner = owners[r, c]
+                me += owner == player
+                opp += owner == opponent
 
-                if owner == player:
-                    me += 1
-                elif owner == opponent:
-                    them += 1
+            my_large_cnt = any(owners[r, c] == player and sizes[r, c] == LARGE for r, c in line)
+            opp_large_cnt = any(owners[r, c] == opponent and sizes[r, c] == LARGE for r, c in line)
 
-            score += weights[me] - weights[them]
+            # i don't have good control over this line
+            if not my_large_cnt:
+                score -= weights[opp]
+
+            # enemy doesn't have good control over this line
+            if not opp_large_cnt:
+                score += weights[me]
 
         return score
