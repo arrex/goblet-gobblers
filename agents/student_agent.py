@@ -77,9 +77,9 @@ class StudentAgent(Agent):
 
             # compute score
             if winner == player:
-                score = inf
+                score = 1_000_000 - depth
             elif winner == opponent:
-                score = -inf
+                score = -1_000_000 + depth
             else:
                 # recursively run minimax on next layer
                 _, score = self.minimax(
