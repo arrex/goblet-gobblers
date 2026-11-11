@@ -7,7 +7,7 @@ from numpy.typing import NDArray
 
 import helpers
 from agents.agent import Agent
-from constants import LARGE, OBSTACLE, WIN_LENGTH
+from constants import OBSTACLE, WIN_LENGTH
 from helpers import Move
 from store import register_agent
 
@@ -22,6 +22,12 @@ class StudentAgent(Agent):
 
         # config consts
         self.MINIMAX_DEPTH = 2
+        self.eval_weights = np.array(
+            [
+                400,  # 3-piece lines in top view
+            ],
+            dtype=float,
+        )
 
     def step(
         self,
@@ -58,7 +64,7 @@ class StudentAgent(Agent):
 
         # reached max depth
         if depth == self.MINIMAX_DEPTH:
-            return None, self.eval(board, player, opponent)
+            return None, self.eval(board, reserves, player, opponent)
 
         # get legal moves
         moves = helpers.get_valid_moves(board, reserves, curr, True)
@@ -105,32 +111,53 @@ class StudentAgent(Agent):
 
         return best_move, best_score
 
-    def eval(self, board: NDArray[np.int8], player: int, opponent: int) -> float:
-        owners, sizes = helpers.top_view(board)
-        score = 0
-        weights = [0, 1, 10, 100, inf]
+    def count_three_piece_lines(
+        self,
+        owners: NDArray[np.int8],
+        sizes: NDArray[np.int8],
+        reserves: NDArray[np.int8],
+        player: int,
+    ) -> int:
+        cnt = 0
 
         for line in helpers.LINES[WIN_LENGTH]:
-            # skip lines containing obstacle since impossible to win
+            # skip lines w obstacle since they cannot contribute to win
             if any(owners[r, c] == OBSTACLE for r, c in line):
                 continue
 
-            me = 0
-            opp = 0
-            for r, c in line:
-                owner = owners[r, c]
-                me += owner == player
-                opp += owner == opponent
+            # does not have 3 pieces belonging to curr player
+            if sum(owners[r, c] == player for r, c in line) != 3:
+                continue
 
-            my_large_cnt = any(owners[r, c] == player and sizes[r, c] == LARGE for r, c in line)
-            opp_large_cnt = any(owners[r, c] == opponent and sizes[r, c] == LARGE for r, c in line)
+            dest = next((r, c) for r, c in line if owners[r, c] != player)
+            dest_size = sizes[dest]  # empty squares have size -1
 
-            # i don't have good control over this line
-            if not my_large_cnt:
-                score -= weights[opp]
+            can_place = any(
+                reserves[player, size] > 0 and size > dest_size for size in range(reserves.shape[1])
+            )
+            if can_place:
+                cnt += 1
+                continue
 
-            # enemy doesn't have good control over this line
-            if not opp_large_cnt:
-                score += weights[me]
+            can_move = any(
+                owners[r, c] == player and sizes[r, c] > dest_size and (r, c) not in line
+                for r in range(owners.shape[0])
+                for c in range(owners.shape[1])
+            )
+            cnt += int(can_move)
 
-        return score
+        return cnt
+
+    def eval(
+        self, board: NDArray[np.int8], reserves: NDArray[np.int8], player: int, opponent: int
+    ) -> float:
+        owners, sizes = helpers.top_view(board)
+
+        my_threes, opp_threes = (
+            self.count_three_piece_lines(owners, sizes, reserves, player),
+            self.count_three_piece_lines(owners, sizes, reserves, opponent),
+        )
+
+        features = np.array([my_threes - opp_threes])
+
+        return np.dot(features, self.eval_weights)
