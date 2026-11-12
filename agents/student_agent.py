@@ -25,7 +25,8 @@ class StudentAgent(Agent):
         self.eval_weights = np.array(
             [
                 400,  # 3-piece lines in top view
-                100, # 2-piece lines in top view
+                100,  # 2-piece lines in top view
+                10,  # 1-piece lines in top view
             ],
             dtype=float,
         )
@@ -196,6 +197,52 @@ class StudentAgent(Agent):
 
         return cnt
 
+    def count_one_piece_lines(
+        self,
+        owners: NDArray[np.int8],
+        sizes: NDArray[np.int8],
+        reserves: NDArray[np.int8],
+        player: int,
+    ) -> int:
+        cnt = 0
+
+        for line in helpers.LINES[WIN_LENGTH]:
+            # skip lines w obstacle since they cannot contribute to win
+            if any(owners[r, c] == OBSTACLE for r, c in line):
+                continue
+
+            # does not have 1 piece belonging to curr player
+            if sum(owners[r, c] == player for r, c in line) != 1:
+                continue
+
+            target_sizes = sorted(
+                (sizes[r, c] for r, c in line if owners[r, c] != player),
+                reverse=True,
+            )
+
+            # each target needs a distinct piece from outside the line
+            available_sizes = [
+                size
+                for size in range(reserves.shape[1])
+                for _ in range(reserves[player, size])
+            ]
+            available_sizes.extend(
+                sizes[r, c]
+                for r in range(owners.shape[0])
+                for c in range(owners.shape[1])
+                if owners[r, c] == player and (r, c) not in line
+            )
+            available_sizes.sort(reverse=True)
+
+            viable = len(available_sizes) >= 3 and all(
+                available_sizes[i] > target_size
+                for i, target_size in enumerate(target_sizes)
+            )
+
+            cnt += int(viable)
+
+        return cnt
+
     def eval(
         self, board: NDArray[np.int8], reserves: NDArray[np.int8], player: int, opponent: int
     ) -> float:
@@ -209,10 +256,15 @@ class StudentAgent(Agent):
             self.count_two_piece_lines(owners, sizes, reserves, player),
             self.count_two_piece_lines(owners, sizes, reserves, opponent),
         )
+        my_ones, opp_ones = (
+            self.count_one_piece_lines(owners, sizes, reserves, player),
+            self.count_one_piece_lines(owners, sizes, reserves, opponent),
+        )
 
         features = np.array([
             my_threes - opp_threes,
             my_twos - opp_twos,
+            my_ones - opp_ones,
         ])
 
         return np.dot(features, self.eval_weights)
