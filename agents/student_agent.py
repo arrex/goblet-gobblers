@@ -15,10 +15,13 @@ from store import register_agent
 @register_agent("student_agent")  # do not change this string
 class StudentAgent(Agent):
     def __init__(self) -> None:
-        """Set up your agent. This runs once per game, before the first move, and must finish
-        within INIT_TIME_LIMIT seconds."""
+        """
+        Set up your agent. This runs once per game, before the first move, and must finish
+        within INIT_TIME_LIMIT seconds.
+        """
+
         super().__init__()
-        self.name = "StudentAgent"
+        self.name = "StudentAgent"  # do not modify name
 
         # config consts
         self.MINIMAX_DEPTH = 2
@@ -27,9 +30,27 @@ class StudentAgent(Agent):
                 400,  # 3-piece lines in top view
                 100,  # 2-piece lines in top view
                 10,  # 1-piece lines in top view
+                10,  # board control rating in top view
             ],
             dtype=float,
         )
+        self.cell_weights = None
+
+    def calculate_cell_weights(self, owners: NDArray[np.int8]) -> NDArray[np.int8]:
+        """
+        Count num of winning lines going through each cell.
+        """
+
+        cell_weights = np.zeros(owners.shape, dtype=np.int8)
+
+        for line in helpers.LINES[WIN_LENGTH]:
+            if any(owners[r, c] == OBSTACLE for r, c in line):
+                continue
+
+            for r, c in line:
+                cell_weights[r, c] += 1
+
+        return cell_weights
 
     def step(
         self,
@@ -175,9 +196,7 @@ class StudentAgent(Agent):
 
             # each entry represents a distinct reserve or movable board piece
             available_sizes = [
-                size
-                for size in range(reserves.shape[1])
-                for _ in range(reserves[player, size])
+                size for size in range(reserves.shape[1]) for _ in range(reserves[player, size])
             ]
             available_sizes.extend(
                 sizes[r, c]
@@ -189,8 +208,7 @@ class StudentAgent(Agent):
 
             # match the two largest available pieces to the hardest targets first
             viable = len(available_sizes) >= 2 and all(
-                available_sizes[i] > target_size
-                for i, target_size in enumerate(target_sizes)
+                available_sizes[i] > target_size for i, target_size in enumerate(target_sizes)
             )
 
             cnt += int(viable)
@@ -222,9 +240,7 @@ class StudentAgent(Agent):
 
             # each target needs a distinct piece from outside the line
             available_sizes = [
-                size
-                for size in range(reserves.shape[1])
-                for _ in range(reserves[player, size])
+                size for size in range(reserves.shape[1]) for _ in range(reserves[player, size])
             ]
             available_sizes.extend(
                 sizes[r, c]
@@ -235,19 +251,26 @@ class StudentAgent(Agent):
             available_sizes.sort(reverse=True)
 
             viable = len(available_sizes) >= 3 and all(
-                available_sizes[i] > target_size
-                for i, target_size in enumerate(target_sizes)
+                available_sizes[i] > target_size for i, target_size in enumerate(target_sizes)
             )
 
             cnt += int(viable)
 
         return cnt
 
+    def calculate_board_control(self, owners: NDArray[np.int8], player: int) -> int:
+        # init cell weights for board if not done
+        if self.cell_weights is None:
+            self.cell_weights = self.calculate_cell_weights(owners)
+
+        return int(self.cell_weights[owners == player].sum())
+
     def eval(
         self, board: NDArray[np.int8], reserves: NDArray[np.int8], player: int, opponent: int
     ) -> float:
         owners, sizes = helpers.top_view(board)
 
+        # compute features
         my_threes, opp_threes = (
             self.count_three_piece_lines(owners, sizes, reserves, player),
             self.count_three_piece_lines(owners, sizes, reserves, opponent),
@@ -260,11 +283,19 @@ class StudentAgent(Agent):
             self.count_one_piece_lines(owners, sizes, reserves, player),
             self.count_one_piece_lines(owners, sizes, reserves, opponent),
         )
+        my_control, opp_control = (
+            self.calculate_board_control(owners, player),
+            self.calculate_board_control(owners, opponent),
+        )
 
-        features = np.array([
-            my_threes - opp_threes,
-            my_twos - opp_twos,
-            my_ones - opp_ones,
-        ])
+        features = np.array(
+            [
+                my_threes - opp_threes,
+                my_twos - opp_twos,
+                my_ones - opp_ones,
+                my_control - opp_control,
+            ]
+        )
 
+        # compute eval score
         return np.dot(features, self.eval_weights)
