@@ -14,7 +14,16 @@ from store import register_agent
 
 @register_agent("student_agent")  # do not change this string
 class StudentAgent(Agent):
-    def __init__(self) -> None:
+    def __init__(
+        self,
+        threes_weight=400,  # 3-piece lines in top view
+        twos_weight=100,  # 2-piece lines in top view
+        ones_weight=10,  # 1-piece lines in top view
+        control_weight=10,  # board control rating in top view
+        larges_weight=6,  # num of large goblets in reserve
+        mediums_weight=3,  # num of medium goblets in reserve
+        smalls_weight=1,  # num of small goblets in reserve
+    ) -> None:
         """
         Set up your agent. This runs once per game, before the first move, and must finish
         within INIT_TIME_LIMIT seconds.
@@ -23,18 +32,16 @@ class StudentAgent(Agent):
         super().__init__()
         self.name = "StudentAgent"  # do not modify name
 
-        # config consts
         self.MINIMAX_DEPTH = 2
-        # comment next to each describes feature it weighs
         self.eval_weights = np.array(
             [
-                400,  # 3-piece lines in top view
-                100,  # 2-piece lines in top view
-                10,  # 1-piece lines in top view
-                10,  # board control rating in top view
-                6,  # num of large goblets in reserve
-                3,  # num of medium goblets in reserve
-                1, # num of small goblets in reserve
+                threes_weight,
+                twos_weight,
+                ones_weight,
+                control_weight,
+                larges_weight,
+                mediums_weight,
+                smalls_weight,
             ],
             dtype=float,
         )
