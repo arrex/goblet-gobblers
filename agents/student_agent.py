@@ -7,7 +7,7 @@ from numpy.typing import NDArray
 
 import helpers
 from agents.agent import Agent
-from constants import OBSTACLE, WIN_LENGTH
+from constants import LARGE, OBSTACLE, WIN_LENGTH
 from helpers import Move
 from store import register_agent
 
@@ -25,12 +25,14 @@ class StudentAgent(Agent):
 
         # config consts
         self.MINIMAX_DEPTH = 2
+        # comment next to each describes feature it weighs
         self.eval_weights = np.array(
             [
                 400,  # 3-piece lines in top view
                 100,  # 2-piece lines in top view
                 10,  # 1-piece lines in top view
                 10,  # board control rating in top view
+                6,  # num of large goblets we have in reserve
             ],
             dtype=float,
         )
@@ -287,6 +289,7 @@ class StudentAgent(Agent):
             self.calculate_board_control(owners, player),
             self.calculate_board_control(owners, opponent),
         )
+        my_large, opp_large = reserves[player, LARGE], reserves[opponent, LARGE]
 
         features = np.array(
             [
@@ -294,6 +297,7 @@ class StudentAgent(Agent):
                 my_twos - opp_twos,
                 my_ones - opp_ones,
                 my_control - opp_control,
+                my_large - opp_large,
             ]
         )
 
