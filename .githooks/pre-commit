@@ -1,0 +1,10 @@
+#!/usr/bin/env bash
+set -e
+
+. .venv/bin/activate
+
+if git diff --cached --name-only --diff-filter=ACMR \
+  -- agents/student_agent.py | grep -q .; then
+  just lint
+  git add -- agents/student_agent.py
+fi
