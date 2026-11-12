@@ -14,6 +14,10 @@ from store import register_agent
 
 @register_agent("student_agent")  # do not change this string
 class StudentAgent(Agent):
+    """
+    Baseline agent: minimax + ab pruning + basic eval function with intuitive heuristics
+    """
+
     def __init__(self) -> None:
         """Set up your agent. This runs once per game, before the first move, and must finish
         within INIT_TIME_LIMIT seconds."""
