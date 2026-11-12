@@ -32,7 +32,9 @@ class StudentAgent(Agent):
         super().__init__()
         self.name = "StudentAgent"  # do not modify name
 
-        self.MINIMAX_DEPTH = 2
+        self.deadline = 0
+        self.cutoff = 1.99
+
         self.eval_weights = np.array(
             [
                 threes_weight,
@@ -76,10 +78,21 @@ class StudentAgent(Agent):
                player, opponent - your player number (1 or 2) and the other one.
         Agent.step in agents/agent.py explains each argument and the time limit.
         """
-        _start = time.perf_counter()
 
-        # run minimax
-        best_move, _ = self.minimax(board, reserves, player, opponent, True, 0, -inf, inf)
+        self.deadline = time.perf_counter() + self.cutoff
+
+        # use ids to search for best move
+        depth_limit, best_move = 1, None
+        while time.perf_counter() < self.deadline:
+            try:
+                candidate, _ = self.minimax(
+                    board, reserves, player, opponent, True, 0, depth_limit, -inf, inf
+                )
+            except TimeoutError:
+                break
+
+            best_move = candidate
+            depth_limit += 1
 
         return best_move
 
@@ -90,24 +103,29 @@ class StudentAgent(Agent):
         player: int,
         opponent: int,
         max_turn: bool,
-        depth: int,
+        curr_depth: int,
+        max_depth: int,
         alpha: float,
         beta: float,
     ) -> Tuple[Optional[Move], float]:
+        if time.perf_counter() >= self.deadline:
+            raise TimeoutError
+
+        # select curr player
         curr = player if max_turn else opponent
 
         # reached max depth
-        if depth == self.MINIMAX_DEPTH:
+        if curr_depth == max_depth:
             return None, self.eval(board, reserves, player, opponent)
 
-        # get legal moves
+        # get legal moves: there will always be at least 1 legal move
         moves = helpers.get_valid_moves(board, reserves, curr, True)
-        if not moves:
-            score = -inf if max_turn else inf
-            return None, score
 
         best_score, best_move = -inf if max_turn else inf, None
         for move in moves:
+            if time.perf_counter() >= self.deadline:
+                raise TimeoutError
+
             # apply move to get new state
             new_board, new_reserves = helpers.copy_state(board, reserves)
             helpers.execute_move(new_board, new_reserves, curr, move, True)
@@ -117,13 +135,23 @@ class StudentAgent(Agent):
 
             # compute score
             if winner == player:
-                score = 1_000_000 - depth
+                # subtract depth bc winning earlier is better than later
+                score = 1_000_000 - curr_depth
             elif winner == opponent:
-                score = -1_000_000 + depth
+                # subtract depth bc losing later is better than earlier
+                score = -1_000_000 + curr_depth
             else:
                 # recursively run minimax on next layer
                 _, score = self.minimax(
-                    new_board, new_reserves, player, opponent, not max_turn, depth + 1, alpha, beta
+                    new_board,
+                    new_reserves,
+                    player,
+                    opponent,
+                    not max_turn,
+                    curr_depth + 1,
+                    max_depth,
+                    alpha,
+                    beta,
                 )
 
             # compare to best seen so far
