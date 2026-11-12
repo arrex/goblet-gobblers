@@ -38,5 +38,9 @@ autoplay strict="false" agent=DEFAULT_AGENT:
 
 
 # todo: provide baseline default to prev param once we have 1st iter impl
-backtest strict="false" prev="todo":
+backtest strict="false" prev="iters/agent001.py":
     just autoplay {{strict}} {{prev}}
+
+
+profile limit="25" output="":
+    .venv/bin/python scripts/profiler.py --limit {{quote(limit)}} {{ if output == "" { "" } else { "--output " + quote(output) } }}
