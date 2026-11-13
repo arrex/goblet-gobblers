@@ -1,3 +1,6 @@
+set dotenv-load
+
+
 DEFAULT_AGENT := "random_agent"
 
 

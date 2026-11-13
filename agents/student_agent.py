@@ -1,3 +1,4 @@
+import logging
 import time
 from math import inf
 from typing import Optional, Tuple
@@ -10,6 +11,8 @@ from agents.agent import Agent
 from constants import BOARD_SIZE, LARGE, MEDIUM, OBSTACLE, SMALL, WIN_LENGTH
 from helpers import Move
 from store import register_agent
+
+logger = logging.getLogger(__name__)
 
 
 @register_agent("student_agent")  # do not change this string
@@ -32,6 +35,7 @@ class StudentAgent(Agent):
         super().__init__()
         self.name = "StudentAgent"  # do not modify name
 
+        self.eval_cnt = 0
         self.deadline = 0
         self.cutoff = 1.99
 
@@ -81,6 +85,7 @@ class StudentAgent(Agent):
         """
 
         self.deadline = time.perf_counter() + self.cutoff
+        self.eval_cnt = 0
 
         # use ids to search for best move
         depth_limit, best_move = 1, None
@@ -95,6 +100,7 @@ class StudentAgent(Agent):
             best_move = candidate
             depth_limit += 1
 
+        logger.debug("Evals: %d", self.eval_cnt)
         return best_move
 
     def minimax(
@@ -304,6 +310,7 @@ class StudentAgent(Agent):
     def eval(
         self, board: NDArray[np.int8], reserves: NDArray[np.int8], player: int, opponent: int
     ) -> float:
+        self.eval_cnt += 1
         owners, sizes = helpers.top_view(board)
 
         if not self.board_scanned:
