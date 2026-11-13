@@ -116,18 +116,21 @@ class StudentAgent(Agent):
         alpha: float,
         beta: float,
     ) -> Tuple[Optional[Move], float]:
+        # ran out of time
         if time.perf_counter() >= self.deadline:
             raise TimeoutError
-
-        # select curr player
-        curr = player if max_turn else opponent
 
         # reached max depth
         if curr_depth == max_depth:
             return None, self.eval(board, reserves, player, opponent)
 
-        # get legal moves: there will always be at least 1 legal move
+        # select curr player
+        curr = player if max_turn else opponent
+
+        # get legal moves
         moves = helpers.get_valid_moves(board, reserves, curr, True)
+        if not moves:
+            return None, -inf
 
         best_score, best_move = -inf if max_turn else inf, None
         for move in moves:
