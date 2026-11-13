@@ -1,5 +1,7 @@
 import logging
 import time
+from dataclasses import dataclass
+from enum import Enum, auto
 from math import inf
 from typing import Optional, Tuple
 
@@ -13,6 +15,19 @@ from helpers import Move
 from store import register_agent
 
 logger = logging.getLogger(__name__)
+
+
+class Bound(Enum):
+    EXACT = auto()
+    LOWER = auto()
+    UPPER = auto()
+
+
+@dataclass
+class TTEntry:
+    move: Optional[Move]
+    score: float
+    bound: Bound
 
 
 @register_agent("student_agent")  # do not change this string
@@ -42,7 +57,6 @@ class StudentAgent(Agent):
         self.board_scanned = False
         self.valid_lines = [] # cache lines that don't contain obstacle
         self.cell_weights = np.zeros((BOARD_SIZE, BOARD_SIZE), dtype=np.int8)
-
         self.eval_weights = np.array(
             [
                 threes_weight,
@@ -55,6 +69,8 @@ class StudentAgent(Agent):
             ],
             dtype=float,
         )
+
+        self.tt: dict[bytes, TTEntry] = {} # transposition table i.e. a state cache
 
     def scan_board(self, owners: NDArray[np.int8]):
         """
@@ -70,6 +86,9 @@ class StudentAgent(Agent):
 
             for r, c in line:
                 self.cell_weights[r, c] += 1
+
+    def get_tt_key(self, board: NDArray[np.int8], reserves: NDArray[np.int8], player: int, remaining_moves: int):
+        return helpers.state_key(board, reserves, player) + bytes([remaining_moves])
 
     def step(
         self,
@@ -87,6 +106,9 @@ class StudentAgent(Agent):
 
         self.deadline = time.perf_counter() + self.cutoff
         self.eval_cnt = 0
+
+        # clear transposition table on each turn for now
+        self.tt.clear()
 
         # use ids to search for best move
         depth_limit, best_move = 1, None
@@ -120,9 +142,34 @@ class StudentAgent(Agent):
         if time.perf_counter() >= self.deadline:
             raise TimeoutError
 
+        # select curr player
+        curr = player if max_turn else opponent
+        alpha_og, beta_og = alpha, beta
+
+        # lookup in transposition table
+        key = self.get_tt_key(board, reserves, curr, max_depth - curr_depth)
+        entry = self.tt.get(key)
+        if entry is not None:
+            if entry.bound == Bound.EXACT:
+                return entry.move, entry.score
+            if entry.bound == Bound.LOWER and entry.score >= beta:
+                # if cached score >= beta, MIN already has an eq good or better choice
+                # so we can return early since this branch will be pruned
+                return entry.move, entry.score
+            if entry.bound == Bound.UPPER and entry.score <= alpha:
+                # if cached score <= alpha, MAX already has an eq good or better choice
+                # so we can return early since this branch will be pruned
+                return entry.move, entry.score
+
         # reached max depth
         if curr_depth == max_depth:
-            return None, self.eval(board, reserves, player, opponent)
+            score = self.eval(board, reserves, player, opponent)
+
+            # bound is exact bc score is true minimax score
+            entry = TTEntry(None, score, Bound.EXACT)
+            self.tt[key] = entry
+
+            return None, score
 
         # select curr player
         curr = player if max_turn else opponent
@@ -146,11 +193,9 @@ class StudentAgent(Agent):
 
             # compute score
             if winner == player:
-                # subtract depth bc winning earlier is better than later
-                score = 1_000_000 - curr_depth
+                score = 999_999
             elif winner == opponent:
-                # subtract depth bc losing later is better than earlier
-                score = -1_000_000 + curr_depth
+                score = -999_999
             else:
                 # recursively run minimax on next layer
                 _, score = self.minimax(
@@ -181,6 +226,21 @@ class StudentAgent(Agent):
 
             if alpha >= beta:
                 break
+
+        # classify result bound type using original ab search window
+        if best_score <= alpha_og:
+            # upper bound = true minimax score could be lower than cached score
+            flag = Bound.UPPER
+        elif best_score >= beta_og:
+            # lower bound = true minimax score could be higher than cached score
+            flag = Bound.LOWER
+        else:
+            # best score found strictly between (alpha, beta)
+            # exact bound = this is the true minimax score
+            flag = Bound.EXACT
+
+        entry = TTEntry(best_move, best_score, flag)
+        self.tt[key] = entry
 
         return best_move, best_score
 
