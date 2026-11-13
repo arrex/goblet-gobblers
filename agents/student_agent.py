@@ -40,8 +40,7 @@ class StudentAgent(Agent):
         self.cutoff = 1.99
 
         self.board_scanned = False
-        # cache lines blocked by obstacle for faster lookups
-        self.obstacle_lines = set()
+        self.valid_lines = [] # cache lines that don't contain obstacle
         self.cell_weights = np.zeros((BOARD_SIZE, BOARD_SIZE), dtype=np.int8)
 
         self.eval_weights = np.array(
@@ -65,8 +64,9 @@ class StudentAgent(Agent):
 
         for i, line in enumerate(helpers.LINES[WIN_LENGTH]):
             if any(owners[r, c] == OBSTACLE for r, c in line):
-                self.obstacle_lines.add(line)
                 continue
+
+            self.valid_lines.append(line)
 
             for r, c in line:
                 self.cell_weights[r, c] += 1
@@ -101,7 +101,7 @@ class StudentAgent(Agent):
             best_move = candidate
             depth_limit += 1
 
-        logger.debug("Evals: %d", self.eval_cnt)
+        logger.debug("Evals: %d, depth limit: %d", self.eval_cnt, depth_limit)
         return best_move
 
     def minimax(
@@ -184,17 +184,28 @@ class StudentAgent(Agent):
     def count_lines(
         self,
         owners: NDArray[np.int8],
+        sizes: NDArray[np.int8],
         player: int,
+        opponent: int,
     ) -> Tuple[int, int, int]:
         counter = [0] * (WIN_LENGTH + 1)
 
-        for line in helpers.LINES[WIN_LENGTH]:
-            # skip lines w obstacle since they cannot contribute to win
-            if line in self.obstacle_lines:
-                continue
+        for line in self.valid_lines:
+            count = 0
+            blocked = False
 
-            pieces_cnt = sum(owners[r, c] == player for r, c in line)
-            counter[pieces_cnt] += 1
+            for r, c in line:
+                owner = owners[r, c]
+
+                if owner == player:
+                    count += 1
+                # lines with opponent's large goblet cannot be won, so ignore
+                elif owner == opponent and sizes[r, c] == LARGE:
+                    blocked = True
+                    break
+
+            if not blocked:
+                counter[count] += 11
 
         return counter[1], counter[2], counter[3]
 
@@ -212,8 +223,8 @@ class StudentAgent(Agent):
             self.board_scanned = True
 
         # compute features
-        my_ones, my_twos, my_threes = self.count_lines(owners, player)
-        opp_ones, opp_twos, opp_threes = self.count_lines(owners, opponent)
+        my_ones, my_twos, my_threes = self.count_lines(owners, sizes, player, opponent)
+        opp_ones, opp_twos, opp_threes = self.count_lines(owners, sizes, opponent, player)
 
         my_control, opp_control = (
             self.calculate_board_control(owners, player),
