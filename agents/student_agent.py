@@ -152,14 +152,22 @@ class StudentAgent(Agent):
         if entry is not None:
             if entry.bound == Bound.EXACT:
                 return entry.move, entry.score
-            if entry.bound == Bound.LOWER and entry.score >= beta:
+            if entry.bound == Bound.LOWER:
                 # if cached score >= beta, MIN already has an eq good or better choice
                 # so we can return early since this branch will be pruned
-                return entry.move, entry.score
-            if entry.bound == Bound.UPPER and entry.score <= alpha:
+                if entry.score >= beta:
+                    return entry.move, entry.score
+
+                # pre-emptively tighten ab search window
+                alpha = max(alpha, entry.score)
+            if entry.bound == Bound.UPPER:
                 # if cached score <= alpha, MAX already has an eq good or better choice
                 # so we can return early since this branch will be pruned
-                return entry.move, entry.score
+                if entry.score <= alpha:
+                    return entry.move, entry.score
+
+                # pre-emptively tighten ab search window
+                beta = min(beta, entry.score)
 
         # reached max depth
         if curr_depth == max_depth:
