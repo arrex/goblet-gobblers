@@ -66,6 +66,7 @@ class StudentAgent(Agent):
         for i, line in enumerate(helpers.LINES[WIN_LENGTH]):
             if any(owners[r, c] == OBSTACLE for r, c in line):
                 self.obstacle_lines.add(line)
+                continue
 
             for r, c in line:
                 self.cell_weights[r, c] += 1
@@ -180,129 +181,22 @@ class StudentAgent(Agent):
 
         return best_move, best_score
 
-    def count_three_piece_lines(
+    def count_lines(
         self,
         owners: NDArray[np.int8],
-        sizes: NDArray[np.int8],
-        reserves: NDArray[np.int8],
         player: int,
-    ) -> int:
-        cnt = 0
+    ) -> Tuple[int, int, int]:
+        counter = [0] * (WIN_LENGTH + 1)
 
         for line in helpers.LINES[WIN_LENGTH]:
             # skip lines w obstacle since they cannot contribute to win
             if line in self.obstacle_lines:
                 continue
 
-            # does not have 3 pieces belonging to curr player
-            if sum(owners[r, c] == player for r, c in line) != 3:
-                continue
+            pieces_cnt = sum(owners[r, c] == player for r, c in line)
+            counter[pieces_cnt] += 1
 
-            dest = next((r, c) for r, c in line if owners[r, c] != player)
-            dest_size = sizes[dest]  # empty squares have size -1
-
-            can_place = any(
-                reserves[player, size] > 0 and size > dest_size for size in range(reserves.shape[1])
-            )
-            if can_place:
-                cnt += 1
-                continue
-
-            can_move = any(
-                owners[r, c] == player and sizes[r, c] > dest_size and (r, c) not in line
-                for r in range(owners.shape[0])
-                for c in range(owners.shape[1])
-            )
-            cnt += int(can_move)
-
-        return cnt
-
-    def count_two_piece_lines(
-        self,
-        owners: NDArray[np.int8],
-        sizes: NDArray[np.int8],
-        reserves: NDArray[np.int8],
-        player: int,
-    ) -> int:
-        cnt = 0
-
-        for line in helpers.LINES[WIN_LENGTH]:
-            # skip lines w obstacle since they cannot contribute to win
-            if line in self.obstacle_lines:
-                continue
-
-            # does not have 2 pieces belonging to curr player
-            if sum(owners[r, c] == player for r, c in line) != 2:
-                continue
-
-            target_sizes = sorted(
-                (sizes[r, c] for r, c in line if owners[r, c] != player),
-                reverse=True,
-            )
-
-            # each entry represents a distinct reserve or movable board piece
-            available_sizes = [
-                size for size in range(reserves.shape[1]) for _ in range(reserves[player, size])
-            ]
-            available_sizes.extend(
-                sizes[r, c]
-                for r in range(owners.shape[0])
-                for c in range(owners.shape[1])
-                if owners[r, c] == player and (r, c) not in line
-            )
-            available_sizes.sort(reverse=True)
-
-            # match the two largest available pieces to the hardest targets first
-            viable = len(available_sizes) >= 2 and all(
-                available_sizes[i] > target_size for i, target_size in enumerate(target_sizes)
-            )
-
-            cnt += int(viable)
-
-        return cnt
-
-    def count_one_piece_lines(
-        self,
-        owners: NDArray[np.int8],
-        sizes: NDArray[np.int8],
-        reserves: NDArray[np.int8],
-        player: int,
-    ) -> int:
-        cnt = 0
-
-        for line in helpers.LINES[WIN_LENGTH]:
-            # skip lines w obstacle since they cannot contribute to win
-            if line in self.obstacle_lines:
-                continue
-
-            # does not have 1 piece belonging to curr player
-            if sum(owners[r, c] == player for r, c in line) != 1:
-                continue
-
-            target_sizes = sorted(
-                (sizes[r, c] for r, c in line if owners[r, c] != player),
-                reverse=True,
-            )
-
-            # each target needs a distinct piece from outside the line
-            available_sizes = [
-                size for size in range(reserves.shape[1]) for _ in range(reserves[player, size])
-            ]
-            available_sizes.extend(
-                sizes[r, c]
-                for r in range(owners.shape[0])
-                for c in range(owners.shape[1])
-                if owners[r, c] == player and (r, c) not in line
-            )
-            available_sizes.sort(reverse=True)
-
-            viable = len(available_sizes) >= 3 and all(
-                available_sizes[i] > target_size for i, target_size in enumerate(target_sizes)
-            )
-
-            cnt += int(viable)
-
-        return cnt
+        return counter[1], counter[2], counter[3]
 
     def calculate_board_control(self, owners: NDArray[np.int8], player: int) -> int:
         return int(self.cell_weights[owners == player].sum())
@@ -318,22 +212,14 @@ class StudentAgent(Agent):
             self.board_scanned = True
 
         # compute features
-        my_threes, opp_threes = (
-            self.count_three_piece_lines(owners, sizes, reserves, player),
-            self.count_three_piece_lines(owners, sizes, reserves, opponent),
-        )
-        my_twos, opp_twos = (
-            self.count_two_piece_lines(owners, sizes, reserves, player),
-            self.count_two_piece_lines(owners, sizes, reserves, opponent),
-        )
-        my_ones, opp_ones = (
-            self.count_one_piece_lines(owners, sizes, reserves, player),
-            self.count_one_piece_lines(owners, sizes, reserves, opponent),
-        )
+        my_ones, my_twos, my_threes = self.count_lines(owners, player)
+        opp_ones, opp_twos, opp_threes = self.count_lines(owners, opponent)
+
         my_control, opp_control = (
             self.calculate_board_control(owners, player),
             self.calculate_board_control(owners, opponent),
         )
+
         my_large, opp_large = reserves[player, LARGE], reserves[opponent, LARGE]
         my_medium, opp_medium = reserves[player, MEDIUM], reserves[opponent, MEDIUM]
         my_small, opp_small = reserves[player, SMALL], reserves[opponent, SMALL]

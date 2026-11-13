@@ -41,7 +41,7 @@ autoplay strict="false" agent=DEFAULT_AGENT:
 
 
 # todo: provide baseline default to prev param once we have 1st iter impl
-backtest strict="false" prev="iters/agent001.py":
+backtest strict="false" prev="iters/baseline_agent.py":
     just autoplay {{strict}} {{prev}}
 
 
