@@ -18,7 +18,9 @@ from helpers import new_game
 from runners import InProcessRunner
 from world import World
 
-logging.basicConfig(format="%(levelname)s:%(message)s", level=logging.INFO)
+import os
+
+logging.basicConfig(format="%(levelname)s:%(message)s", level=os.getenv("LOG_LEVEL", "INFO").upper())
 logger = logging.getLogger(__name__)
 
 SIZE_FROM_LETTER = {"S": 0, "M": 1, "L": 2}    # --removed S/M/L -> SMALL/MEDIUM/LARGE
