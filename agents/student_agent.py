@@ -7,7 +7,7 @@ from numpy.typing import NDArray
 
 import helpers
 from agents.agent import Agent
-from constants import LARGE, MEDIUM, OBSTACLE, SMALL, WIN_LENGTH
+from constants import BOARD_SIZE, LARGE, MEDIUM, OBSTACLE, SMALL, WIN_LENGTH
 from helpers import Move
 from store import register_agent
 
@@ -35,6 +35,11 @@ class StudentAgent(Agent):
         self.deadline = 0
         self.cutoff = 1.99
 
+        self.board_scanned = False
+        # cache lines blocked by obstacle for faster lookups
+        self.obstacle_lines = set()
+        self.cell_weights = np.zeros((BOARD_SIZE, BOARD_SIZE), dtype=np.int8)
+
         self.eval_weights = np.array(
             [
                 threes_weight,
@@ -47,23 +52,19 @@ class StudentAgent(Agent):
             ],
             dtype=float,
         )
-        self.cell_weights = None
 
-    def calculate_cell_weights(self, owners: NDArray[np.int8]) -> NDArray[np.int8]:
+    def scan_board(self, owners: NDArray[np.int8]):
         """
-        Count num of winning lines going through each cell.
+        Count num of winning lines going through each cell to compute cell weights.
+        Also cache which lines contain the obstacle for faster lookups.
         """
 
-        cell_weights = np.zeros(owners.shape, dtype=np.int8)
-
-        for line in helpers.LINES[WIN_LENGTH]:
+        for i, line in enumerate(helpers.LINES[WIN_LENGTH]):
             if any(owners[r, c] == OBSTACLE for r, c in line):
-                continue
+                self.obstacle_lines.add(line)
 
             for r, c in line:
-                cell_weights[r, c] += 1
-
-        return cell_weights
+                self.cell_weights[r, c] += 1
 
     def step(
         self,
@@ -184,7 +185,7 @@ class StudentAgent(Agent):
 
         for line in helpers.LINES[WIN_LENGTH]:
             # skip lines w obstacle since they cannot contribute to win
-            if any(owners[r, c] == OBSTACLE for r, c in line):
+            if line in self.obstacle_lines:
                 continue
 
             # does not have 3 pieces belonging to curr player
@@ -221,7 +222,7 @@ class StudentAgent(Agent):
 
         for line in helpers.LINES[WIN_LENGTH]:
             # skip lines w obstacle since they cannot contribute to win
-            if any(owners[r, c] == OBSTACLE for r, c in line):
+            if line in self.obstacle_lines:
                 continue
 
             # does not have 2 pieces belonging to curr player
@@ -265,7 +266,7 @@ class StudentAgent(Agent):
 
         for line in helpers.LINES[WIN_LENGTH]:
             # skip lines w obstacle since they cannot contribute to win
-            if any(owners[r, c] == OBSTACLE for r, c in line):
+            if line in self.obstacle_lines:
                 continue
 
             # does not have 1 piece belonging to curr player
@@ -298,16 +299,16 @@ class StudentAgent(Agent):
         return cnt
 
     def calculate_board_control(self, owners: NDArray[np.int8], player: int) -> int:
-        # init cell weights for board if not done
-        if self.cell_weights is None:
-            self.cell_weights = self.calculate_cell_weights(owners)
-
         return int(self.cell_weights[owners == player].sum())
 
     def eval(
         self, board: NDArray[np.int8], reserves: NDArray[np.int8], player: int, opponent: int
     ) -> float:
         owners, sizes = helpers.top_view(board)
+
+        if not self.board_scanned:
+            self.scan_board(owners)
+            self.board_scanned = True
 
         # compute features
         my_threes, opp_threes = (
