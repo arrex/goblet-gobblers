@@ -191,6 +191,11 @@ class StudentAgent(Agent):
         moves = helpers.get_valid_moves(board, reserves, curr, True)
         if not moves:
             return None, -inf
+        # search cached move first -> use as hint
+        if entry is not None and entry.move is not None:
+            if entry.move in moves:
+                moves.remove(entry.move)
+                moves.insert(0, entry.move)
 
         best_score, best_move = -inf if max_turn else inf, None
         for move in moves:
