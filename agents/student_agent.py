@@ -114,13 +114,18 @@ class StudentAgent(Agent):
         depth_limit, best_move = 1, None
         while time.perf_counter() < self.deadline:
             try:
-                candidate, _ = self.minimax(
+                candidate, score = self.minimax(
                     board, reserves, player, opponent, True, 0, depth_limit, -inf, inf
                 )
             except TimeoutError:
                 break
 
             best_move = candidate
+
+            # found immediate winning move
+            if depth_limit == 1 and score == 999_999:
+                break
+
             depth_limit += 1
 
         logger.debug("Evals: %d, depth limit: %d", self.eval_cnt, depth_limit)
@@ -199,11 +204,15 @@ class StudentAgent(Agent):
             # check for win condition
             winner = helpers.check_winner(new_board, curr)
 
+            # add 1 to curr depth to account for move we just played
+            remaining_depth = max_depth - (curr_depth + 1)
             # compute score
             if winner == player:
-                score = 999_999
+                # winning earlier is better than winning later
+                score = 999_999 + remaining_depth
             elif winner == opponent:
-                score = -999_999
+                # losing later is better than losing earlier
+                score = -999_999 - remaining_depth
             else:
                 # recursively run minimax on next layer
                 _, score = self.minimax(
