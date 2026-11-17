@@ -10,7 +10,7 @@ from numpy.typing import NDArray
 
 import helpers
 from agents.agent import Agent
-from constants import BOARD_SIZE, LARGE, MEDIUM, OBSTACLE, SMALL, WIN_LENGTH
+from constants import BOARD_SIZE, LARGE, MEDIUM, OBSTACLE, SMALL, STEP_TIME_LIMIT, WIN_LENGTH
 from helpers import Move
 from store import register_agent
 
@@ -52,7 +52,7 @@ class StudentAgent(Agent):
 
         self.eval_cnt = 0
         self.deadline = 0
-        self.cutoff = 1.99
+        self.cutoff = 0.99 * STEP_TIME_LIMIT
 
         self.board_scanned = False
         self.valid_lines = []  # cache lines that don't contain obstacle
