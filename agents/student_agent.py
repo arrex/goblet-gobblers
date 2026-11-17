@@ -55,7 +55,7 @@ class StudentAgent(Agent):
         self.cutoff = 1.99
 
         self.board_scanned = False
-        self.valid_lines = [] # cache lines that don't contain obstacle
+        self.valid_lines = []  # cache lines that don't contain obstacle
         self.cell_weights = np.zeros((BOARD_SIZE, BOARD_SIZE), dtype=np.int8)
         self.eval_weights = np.array(
             [
@@ -70,7 +70,7 @@ class StudentAgent(Agent):
             dtype=float,
         )
 
-        self.tt: dict[bytes, TTEntry] = {} # transposition table i.e. a state cache
+        self.tt: dict[bytes, TTEntry] = {}  # transposition table i.e. a state cache
 
     def scan_board(self, owners: NDArray[np.int8]):
         """
@@ -87,7 +87,9 @@ class StudentAgent(Agent):
             for r, c in line:
                 self.cell_weights[r, c] += 1
 
-    def get_tt_key(self, board: NDArray[np.int8], reserves: NDArray[np.int8], player: int, remaining_moves: int):
+    def get_tt_key(
+        self, board: NDArray[np.int8], reserves: NDArray[np.int8], player: int, remaining_moves: int
+    ):
         return helpers.state_key(board, reserves, player) + bytes([remaining_moves])
 
     def step(
@@ -290,7 +292,7 @@ class StudentAgent(Agent):
                     break
 
             if not blocked:
-                counter[count] += 11
+                counter[count] += 1
 
         return counter[1], counter[2], counter[3]
 
