@@ -1,0 +1,336 @@
+import logging
+import time
+from dataclasses import dataclass
+from enum import Enum, auto
+from math import inf
+from typing import Optional, Tuple
+
+import numpy as np
+from numpy.typing import NDArray
+
+import helpers
+from agents.agent import Agent
+from constants import BOARD_SIZE, LARGE, MEDIUM, OBSTACLE, SMALL, WIN_LENGTH
+from helpers import Move
+from store import register_agent
+
+logger = logging.getLogger(__name__)
+
+
+class Bound(Enum):
+    EXACT = auto()
+    LOWER = auto()
+    UPPER = auto()
+
+
+@dataclass
+class TTEntry:
+    move: Optional[Move]
+    score: float
+    bound: Bound
+
+
+@register_agent("student_agent")  # do not change this string
+class StudentAgent(Agent):
+    def __init__(
+        self,
+        threes_weight=400,  # 3-piece lines in top view
+        twos_weight=100,  # 2-piece lines in top view
+        ones_weight=10,  # 1-piece lines in top view
+        control_weight=10,  # board control rating in top view
+        larges_weight=6,  # num of large goblets in reserve
+        mediums_weight=3,  # num of medium goblets in reserve
+        smalls_weight=1,  # num of small goblets in reserve
+    ) -> None:
+        """
+        Set up your agent. This runs once per game, before the first move, and must finish
+        within INIT_TIME_LIMIT seconds.
+        """
+
+        super().__init__()
+        self.name = "StudentAgent"  # do not modify name
+
+        self.eval_cnt = 0
+        self.deadline = 0
+        self.cutoff = 1.99
+
+        self.board_scanned = False
+        self.valid_lines = [] # cache lines that don't contain obstacle
+        self.cell_weights = np.zeros((BOARD_SIZE, BOARD_SIZE), dtype=np.int8)
+        self.eval_weights = np.array(
+            [
+                threes_weight,
+                twos_weight,
+                ones_weight,
+                control_weight,
+                larges_weight,
+                mediums_weight,
+                smalls_weight,
+            ],
+            dtype=float,
+        )
+
+        self.tt: dict[bytes, TTEntry] = {} # transposition table i.e. a state cache
+
+    def scan_board(self, owners: NDArray[np.int8]):
+        """
+        Count num of winning lines going through each cell to compute cell weights.
+        Also cache which lines contain the obstacle for faster lookups.
+        """
+
+        for i, line in enumerate(helpers.LINES[WIN_LENGTH]):
+            if any(owners[r, c] == OBSTACLE for r, c in line):
+                continue
+
+            self.valid_lines.append(line)
+
+            for r, c in line:
+                self.cell_weights[r, c] += 1
+
+    def get_tt_key(self, board: NDArray[np.int8], reserves: NDArray[np.int8], player: int, remaining_moves: int):
+        return helpers.state_key(board, reserves, player) + bytes([remaining_moves])
+
+    def step(
+        self,
+        board: NDArray[np.int8],
+        reserves: NDArray[np.int8],
+        player: int,
+        opponent: int,
+    ) -> Move | None:
+        """Return the Move you want to play.
+
+        Takes: board, reserves - your own copies of the current position.
+               player, opponent - your player number (1 or 2) and the other one.
+        Agent.step in agents/agent.py explains each argument and the time limit.
+        """
+
+        self.deadline = time.perf_counter() + self.cutoff
+        self.eval_cnt = 0
+
+        # clear transposition table on each turn for now
+        self.tt.clear()
+
+        # use ids to search for best move
+        depth_limit, best_move = 1, None
+        while time.perf_counter() < self.deadline:
+            try:
+                candidate, score = self.minimax(
+                    board, reserves, player, opponent, True, 0, depth_limit, -inf, inf
+                )
+            except TimeoutError:
+                break
+
+            best_move = candidate
+
+            # found immediate winning move
+            if depth_limit == 1 and score == 999_999:
+                break
+
+            depth_limit += 1
+
+        logger.debug("Evals: %d, depth limit: %d", self.eval_cnt, depth_limit)
+        return best_move
+
+    def minimax(
+        self,
+        board: NDArray[np.int8],
+        reserves: NDArray[np.int8],
+        player: int,
+        opponent: int,
+        max_turn: bool,
+        curr_depth: int,
+        max_depth: int,
+        alpha: float,
+        beta: float,
+    ) -> Tuple[Optional[Move], float]:
+        # ran out of time
+        if time.perf_counter() >= self.deadline:
+            raise TimeoutError
+
+        # select curr player
+        curr = player if max_turn else opponent
+        alpha_og, beta_og = alpha, beta
+
+        # lookup in transposition table
+        key = self.get_tt_key(board, reserves, curr, max_depth - curr_depth)
+        entry = self.tt.get(key)
+        if entry is not None:
+            if entry.bound == Bound.EXACT:
+                return entry.move, entry.score
+            if entry.bound == Bound.LOWER:
+                # if cached score >= beta, MIN already has an eq good or better choice
+                # so we can return early since this branch will be pruned
+                if entry.score >= beta:
+                    return entry.move, entry.score
+
+                # pre-emptively tighten ab search window
+                alpha = max(alpha, entry.score)
+            if entry.bound == Bound.UPPER:
+                # if cached score <= alpha, MAX already has an eq good or better choice
+                # so we can return early since this branch will be pruned
+                if entry.score <= alpha:
+                    return entry.move, entry.score
+
+                # pre-emptively tighten ab search window
+                beta = min(beta, entry.score)
+
+        # reached max depth
+        if curr_depth == max_depth:
+            score = self.eval(board, reserves, player, opponent)
+
+            # bound is exact bc score is true minimax score
+            entry = TTEntry(None, score, Bound.EXACT)
+            self.tt[key] = entry
+
+            return None, score
+
+        # select curr player
+        curr = player if max_turn else opponent
+
+        # get legal moves
+        moves = helpers.get_valid_moves(board, reserves, curr, True)
+        if not moves:
+            return None, -inf
+        # search cached move first -> use as hint
+        if entry is not None and entry.move is not None:
+            if entry.move in moves:
+                moves.remove(entry.move)
+                moves.insert(0, entry.move)
+
+        best_score, best_move = -inf if max_turn else inf, None
+        for move in moves:
+            if time.perf_counter() >= self.deadline:
+                raise TimeoutError
+
+            # apply move to get new state
+            new_board, new_reserves = helpers.copy_state(board, reserves)
+            helpers.execute_move(new_board, new_reserves, curr, move, True)
+
+            # check for win condition
+            winner = helpers.check_winner(new_board, curr)
+
+            # add 1 to curr depth to account for move we just played
+            remaining_depth = max_depth - (curr_depth + 1)
+            # compute score
+            if winner == player:
+                # winning earlier is better than winning later
+                score = 999_999 + remaining_depth
+            elif winner == opponent:
+                # losing later is better than losing earlier
+                score = -999_999 - remaining_depth
+            else:
+                # recursively run minimax on next layer
+                _, score = self.minimax(
+                    new_board,
+                    new_reserves,
+                    player,
+                    opponent,
+                    not max_turn,
+                    curr_depth + 1,
+                    max_depth,
+                    alpha,
+                    beta,
+                )
+
+            # compare to best seen so far
+            if (
+                not best_move
+                or (max_turn and score > best_score)
+                or (not max_turn and score < best_score)
+            ):
+                best_score, best_move = score, move
+
+            # ab pruning
+            if max_turn:
+                alpha = max(best_score, alpha)
+            else:
+                beta = min(best_score, beta)
+
+            if alpha >= beta:
+                break
+
+        # classify result bound type using original ab search window
+        if best_score <= alpha_og:
+            # upper bound = true minimax score could be lower than cached score
+            flag = Bound.UPPER
+        elif best_score >= beta_og:
+            # lower bound = true minimax score could be higher than cached score
+            flag = Bound.LOWER
+        else:
+            # best score found strictly between (alpha, beta)
+            # exact bound = this is the true minimax score
+            flag = Bound.EXACT
+
+        entry = TTEntry(best_move, best_score, flag)
+        self.tt[key] = entry
+
+        return best_move, best_score
+
+    def count_lines(
+        self,
+        owners: NDArray[np.int8],
+        sizes: NDArray[np.int8],
+        player: int,
+        opponent: int,
+    ) -> Tuple[int, int, int]:
+        counter = [0] * (WIN_LENGTH + 1)
+
+        for line in self.valid_lines:
+            count = 0
+            blocked = False
+
+            for r, c in line:
+                owner = owners[r, c]
+
+                if owner == player:
+                    count += 1
+                # lines with opponent's large goblet cannot be won, so ignore
+                elif owner == opponent and sizes[r, c] == LARGE:
+                    blocked = True
+                    break
+
+            if not blocked:
+                counter[count] += 11
+
+        return counter[1], counter[2], counter[3]
+
+    def calculate_board_control(self, owners: NDArray[np.int8], player: int) -> int:
+        return int(self.cell_weights[owners == player].sum())
+
+    def eval(
+        self, board: NDArray[np.int8], reserves: NDArray[np.int8], player: int, opponent: int
+    ) -> float:
+        self.eval_cnt += 1
+        owners, sizes = helpers.top_view(board)
+
+        if not self.board_scanned:
+            self.scan_board(owners)
+            self.board_scanned = True
+
+        # compute features
+        my_ones, my_twos, my_threes = self.count_lines(owners, sizes, player, opponent)
+        opp_ones, opp_twos, opp_threes = self.count_lines(owners, sizes, opponent, player)
+
+        my_control, opp_control = (
+            self.calculate_board_control(owners, player),
+            self.calculate_board_control(owners, opponent),
+        )
+
+        my_large, opp_large = reserves[player, LARGE], reserves[opponent, LARGE]
+        my_medium, opp_medium = reserves[player, MEDIUM], reserves[opponent, MEDIUM]
+        my_small, opp_small = reserves[player, SMALL], reserves[opponent, SMALL]
+
+        features = np.array(
+            [
+                my_threes - opp_threes,
+                my_twos - opp_twos,
+                my_ones - opp_ones,
+                my_control - opp_control,
+                my_large - opp_large,
+                my_medium - opp_medium,
+                my_small - opp_small,
+            ]
+        )
+
+        # compute eval score
+        return np.dot(features, self.eval_weights)
