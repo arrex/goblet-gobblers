@@ -7,6 +7,7 @@ __pycache__
 .envrc
 .env
 *.md
+!README.md
 
 tuning/
 graphify-out/
