@@ -40,8 +40,7 @@ autoplay strict="false" agent=DEFAULT_AGENT:
     {{ if strict == "true" { "--strict" } else { "" } }}
 
 
-# todo: provide baseline default to prev param once we have 1st iter impl
-backtest strict="false" prev="iters/baseline_agent.py":
+backtest strict="false" prev="backtest/minimax_agent.py":
     just autoplay {{strict}} {{prev}}
 
 
