@@ -86,6 +86,7 @@ class StudentAgent(Agent):
         self.move_hints: OrderedDict[bytes, Move] = (
             OrderedDict()
         )  # move hint cache to search moves w/ fifo eviction
+        self.killer_moves: dict[int, Move] = {}  # one cutoff move per search ply
 
         # telemetry
         self.eval_cnt = 0
@@ -157,6 +158,8 @@ class StudentAgent(Agent):
 
         self.deadline = time.perf_counter() + self.cutoff
         self.eval_cnt = 0
+        # killer moves heuristic is scoped to each search ply
+        self.killer_moves.clear()
 
         # use ids to search for best move
         depth_limit, best_move = 1, None
@@ -189,6 +192,8 @@ class StudentAgent(Agent):
             self.MOVE_HINT_CACHE_CAP,
             self.hint_stats,
         )
+        logger.debug("======================")
+
         return best_move
 
     def minimax(
@@ -257,6 +262,13 @@ class StudentAgent(Agent):
         if not moves:
             return None, -inf
 
+        # search killer move first bc a move that caused
+        # cutoff somewhere else may cause cutoff here too
+        killer = self.killer_moves.get(curr_depth)
+        if killer is not None and killer in moves:
+            moves.remove(killer)
+            moves.insert(0, killer)
+
         # lookup in hint cache, override w tt entry if exists
         self.hint_stats.lookups += 1
         hint = self.move_hints.get(hint_key)
@@ -322,6 +334,8 @@ class StudentAgent(Agent):
                 beta = min(best_score, beta)
 
             if alpha >= beta:
+                # store killer move for later search in ply
+                self.killer_moves[curr_depth] = move
                 break
 
         # classify result bound type using original ab search window
