@@ -1,5 +1,6 @@
 import logging
 import time
+from collections import OrderedDict
 from dataclasses import dataclass
 from enum import Enum, auto
 from math import inf
@@ -53,10 +54,11 @@ class StudentAgent(Agent):
         self.eval_cnt = 0
         self.deadline = 0
         self.cutoff = 0.99 * STEP_TIME_LIMIT
+        self.MOVE_HINT_CACHE_CAP = 65_536 # 2^16 entries
 
         self.board_scanned = False
         self.valid_lines = []  # cache lines that don't contain obstacle
-        self.cell_weights = np.zeros((BOARD_SIZE, BOARD_SIZE), dtype=np.int8)
+        self.cell_importance = np.zeros((BOARD_SIZE, BOARD_SIZE), dtype=np.int8)
         self.eval_weights = np.array(
             [
                 threes_weight,
@@ -71,6 +73,7 @@ class StudentAgent(Agent):
         )
 
         self.tt: dict[bytes, TTEntry] = {}  # transposition table i.e. a state cache
+        self.move_hints: OrderedDict[bytes, Move] = OrderedDict() # move hint cache to search moves w/ fifo eviction
 
     def scan_board(self, owners: NDArray[np.int8]):
         """
@@ -85,12 +88,16 @@ class StudentAgent(Agent):
             self.valid_lines.append(line)
 
             for r, c in line:
-                self.cell_weights[r, c] += 1
+                self.cell_importance[r, c] += 1
 
     def get_tt_key(
         self, board: NDArray[np.int8], reserves: NDArray[np.int8], player: int, remaining_moves: int
     ):
         return helpers.state_key(board, reserves, player) + bytes([remaining_moves])
+
+    def get_hint_key(self, tt_key: bytes) -> bytes:
+        """Remove the depth byte, retaining the complete state and side to move."""
+        return tt_key[:-1]
 
     def step(
         self,
@@ -154,8 +161,8 @@ class StudentAgent(Agent):
         alpha_og, beta_og = alpha, beta
 
         # lookup in transposition table
-        key = self.get_tt_key(board, reserves, curr, max_depth - curr_depth)
-        entry = self.tt.get(key)
+        tt_key = self.get_tt_key(board, reserves, curr, max_depth - curr_depth)
+        entry = self.tt.get(tt_key)
         if entry is not None:
             if entry.bound == Bound.EXACT:
                 return entry.move, entry.score
@@ -182,7 +189,7 @@ class StudentAgent(Agent):
 
             # bound is exact bc score is true minimax score
             entry = TTEntry(None, score, Bound.EXACT)
-            self.tt[key] = entry
+            self.tt[tt_key] = entry
 
             return None, score
 
@@ -193,11 +200,16 @@ class StudentAgent(Agent):
         moves = helpers.get_valid_moves(board, reserves, curr, True)
         if not moves:
             return None, -inf
-        # search cached move first -> use as hint
+
+        # check move hint cache w set of legal moves
+        hint_key = self.get_hint_key(tt_key)
+        # lookup in cache, override w tt entry if exists
+        hint = self.move_hints.get(hint_key)
         if entry is not None and entry.move is not None:
-            if entry.move in moves:
-                moves.remove(entry.move)
-                moves.insert(0, entry.move)
+            hint = entry.move
+        if hint is not None and hint in moves:
+            moves.remove(hint)
+            moves.insert(0, hint)
 
         best_score, best_move = -inf if max_turn else inf, None
         for move in moves:
@@ -264,7 +276,11 @@ class StudentAgent(Agent):
             flag = Bound.EXACT
 
         entry = TTEntry(best_move, best_score, flag)
-        self.tt[key] = entry
+        self.tt[tt_key] = entry
+        if best_move is not None:
+            if len(self.move_hints) >= self.MOVE_HINT_CACHE_CAP and hint_key not in self.move_hints:
+                self.move_hints.popitem(last=False)
+            self.move_hints[hint_key] = best_move
 
         return best_move, best_score
 
@@ -297,7 +313,7 @@ class StudentAgent(Agent):
         return counter[1], counter[2], counter[3]
 
     def calculate_board_control(self, owners: NDArray[np.int8], player: int) -> int:
-        return int(self.cell_weights[owners == player].sum())
+        return int(self.cell_importance[owners == player].sum())
 
     def eval(
         self, board: NDArray[np.int8], reserves: NDArray[np.int8], player: int, opponent: int
