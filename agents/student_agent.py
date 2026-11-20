@@ -54,6 +54,7 @@ class StudentAgent(Agent):
         self.eval_cnt = 0
         self.deadline = 0
         self.cutoff = 0.99 * STEP_TIME_LIMIT
+        self.TT_CACHE_CAP = 262_144 # 2^18 entries
         self.MOVE_HINT_CACHE_CAP = 65_536 # 2^16 entries
 
         self.board_scanned = False
@@ -72,7 +73,7 @@ class StudentAgent(Agent):
             dtype=float,
         )
 
-        self.tt: dict[bytes, TTEntry] = {}  # transposition table i.e. a state cache
+        self.tt: OrderedDict[bytes, TTEntry] = OrderedDict()  # transposition table i.e. state cache
         self.move_hints: OrderedDict[bytes, Move] = OrderedDict() # move hint cache to search moves w/ fifo eviction
 
     def scan_board(self, owners: NDArray[np.int8]):
@@ -90,14 +91,33 @@ class StudentAgent(Agent):
             for r, c in line:
                 self.cell_importance[r, c] += 1
 
-    def get_tt_key(
+    def get_cache_keys(
         self, board: NDArray[np.int8], reserves: NDArray[np.int8], player: int, remaining_moves: int
-    ):
-        return helpers.state_key(board, reserves, player) + bytes([remaining_moves])
+    ) -> tuple[bytes, bytes]:
+        """
+        Build transposition and move hint cache keys in one pass.
+        """
+        hint_key = helpers.state_key(board, reserves, player)
+        tt_key = hint_key + bytes([remaining_moves])
+        return tt_key, hint_key
 
-    def get_hint_key(self, tt_key: bytes) -> bytes:
-        """Remove the depth byte, retaining the complete state and side to move."""
-        return tt_key[:-1]
+    def store_tt_entry(self, tt_key: bytes, entry: TTEntry) -> None:
+        """
+        Store a score, evicting the oldest entry when the table is full.
+        """
+
+        if len(self.tt) >= self.TT_CACHE_CAP and tt_key not in self.tt:
+            self.tt.popitem(last=False)
+        self.tt[tt_key] = entry
+
+    def store_hint_entry(self, hint_key: bytes, move: Move) -> None:
+        """
+        Store a move hint, evicting the oldest entry when the cache is full.
+        """
+
+        if len(self.move_hints) >= self.MOVE_HINT_CACHE_CAP and hint_key not in self.move_hints:
+            self.move_hints.popitem(last=False)
+        self.move_hints[hint_key] = move
 
     def step(
         self,
@@ -115,9 +135,6 @@ class StudentAgent(Agent):
 
         self.deadline = time.perf_counter() + self.cutoff
         self.eval_cnt = 0
-
-        # clear transposition table on each turn for now
-        self.tt.clear()
 
         # use ids to search for best move
         depth_limit, best_move = 1, None
@@ -161,7 +178,7 @@ class StudentAgent(Agent):
         alpha_og, beta_og = alpha, beta
 
         # lookup in transposition table
-        tt_key = self.get_tt_key(board, reserves, curr, max_depth - curr_depth)
+        tt_key, hint_key = self.get_cache_keys(board, reserves, curr, max_depth - curr_depth)
         entry = self.tt.get(tt_key)
         if entry is not None:
             if entry.bound == Bound.EXACT:
@@ -189,7 +206,7 @@ class StudentAgent(Agent):
 
             # bound is exact bc score is true minimax score
             entry = TTEntry(None, score, Bound.EXACT)
-            self.tt[tt_key] = entry
+            self.store_tt_entry(tt_key, entry)
 
             return None, score
 
@@ -201,9 +218,7 @@ class StudentAgent(Agent):
         if not moves:
             return None, -inf
 
-        # check move hint cache w set of legal moves
-        hint_key = self.get_hint_key(tt_key)
-        # lookup in cache, override w tt entry if exists
+        # lookup in hint cache, override w tt entry if exists
         hint = self.move_hints.get(hint_key)
         if entry is not None and entry.move is not None:
             hint = entry.move
@@ -276,11 +291,9 @@ class StudentAgent(Agent):
             flag = Bound.EXACT
 
         entry = TTEntry(best_move, best_score, flag)
-        self.tt[tt_key] = entry
+        self.store_tt_entry(tt_key, entry)
         if best_move is not None:
-            if len(self.move_hints) >= self.MOVE_HINT_CACHE_CAP and hint_key not in self.move_hints:
-                self.move_hints.popitem(last=False)
-            self.move_hints[hint_key] = best_move
+            self.store_hint_entry(hint_key, best_move)
 
         return best_move, best_score
 
