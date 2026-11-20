@@ -31,6 +31,15 @@ class TTEntry:
     bound: Bound
 
 
+@dataclass(slots=True)
+class CacheStats:
+    lookups: int = 0
+    hits: int = 0
+    returns: int = 0
+    promotions: int = 0
+    evictions: int = 0
+
+
 @register_agent("student_agent")  # do not change this string
 class StudentAgent(Agent):
     def __init__(
@@ -51,11 +60,8 @@ class StudentAgent(Agent):
         super().__init__()
         self.name = "StudentAgent"  # do not modify name
 
-        self.eval_cnt = 0
         self.deadline = 0
         self.cutoff = 0.99 * STEP_TIME_LIMIT
-        self.TT_CACHE_CAP = 262_144 # 2^18 entries
-        self.MOVE_HINT_CACHE_CAP = 65_536 # 2^16 entries
 
         self.board_scanned = False
         self.valid_lines = []  # cache lines that don't contain obstacle
@@ -73,8 +79,18 @@ class StudentAgent(Agent):
             dtype=float,
         )
 
+        self.TT_CACHE_CAP = 262_144  # 2^18 entries
+        self.MOVE_HINT_CACHE_CAP = 65_536  # 2^16 entries
+
         self.tt: OrderedDict[bytes, TTEntry] = OrderedDict()  # transposition table i.e. state cache
-        self.move_hints: OrderedDict[bytes, Move] = OrderedDict() # move hint cache to search moves w/ fifo eviction
+        self.move_hints: OrderedDict[bytes, Move] = (
+            OrderedDict()
+        )  # move hint cache to search moves w/ fifo eviction
+
+        # telemetry
+        self.eval_cnt = 0
+        self.tt_stats = CacheStats()
+        self.hint_stats = CacheStats()
 
     def scan_board(self, owners: NDArray[np.int8]):
         """
@@ -97,8 +113,10 @@ class StudentAgent(Agent):
         """
         Build transposition and move hint cache keys in one pass.
         """
+
         hint_key = helpers.state_key(board, reserves, player)
         tt_key = hint_key + bytes([remaining_moves])
+
         return tt_key, hint_key
 
     def store_tt_entry(self, tt_key: bytes, entry: TTEntry) -> None:
@@ -107,7 +125,9 @@ class StudentAgent(Agent):
         """
 
         if len(self.tt) >= self.TT_CACHE_CAP and tt_key not in self.tt:
+            self.tt_stats.evictions += 1
             self.tt.popitem(last=False)
+
         self.tt[tt_key] = entry
 
     def store_hint_entry(self, hint_key: bytes, move: Move) -> None:
@@ -116,7 +136,9 @@ class StudentAgent(Agent):
         """
 
         if len(self.move_hints) >= self.MOVE_HINT_CACHE_CAP and hint_key not in self.move_hints:
+            self.hint_stats.evictions += 1
             self.move_hints.popitem(last=False)
+
         self.move_hints[hint_key] = move
 
     def step(
@@ -155,6 +177,18 @@ class StudentAgent(Agent):
             depth_limit += 1
 
         logger.debug("Evals: %d, depth limit: %d", self.eval_cnt, depth_limit)
+        logger.debug(
+            "TT cache: %d/%d cumulative=%s",
+            len(self.tt),
+            self.TT_CACHE_CAP,
+            self.tt_stats,
+        )
+        logger.debug(
+            "Hint cache: %d/%d cumulative=%s",
+            len(self.move_hints),
+            self.MOVE_HINT_CACHE_CAP,
+            self.hint_stats,
+        )
         return best_move
 
     def minimax(
@@ -179,14 +213,18 @@ class StudentAgent(Agent):
 
         # lookup in transposition table
         tt_key, hint_key = self.get_cache_keys(board, reserves, curr, max_depth - curr_depth)
+        self.tt_stats.lookups += 1
         entry = self.tt.get(tt_key)
         if entry is not None:
+            self.tt_stats.hits += 1
             if entry.bound == Bound.EXACT:
+                self.tt_stats.returns += 1
                 return entry.move, entry.score
             if entry.bound == Bound.LOWER:
                 # if cached score >= beta, MIN already has an eq good or better choice
                 # so we can return early since this branch will be pruned
                 if entry.score >= beta:
+                    self.tt_stats.returns += 1
                     return entry.move, entry.score
 
                 # pre-emptively tighten ab search window
@@ -195,6 +233,7 @@ class StudentAgent(Agent):
                 # if cached score <= alpha, MAX already has an eq good or better choice
                 # so we can return early since this branch will be pruned
                 if entry.score <= alpha:
+                    self.tt_stats.returns += 1
                     return entry.move, entry.score
 
                 # pre-emptively tighten ab search window
@@ -219,10 +258,17 @@ class StudentAgent(Agent):
             return None, -inf
 
         # lookup in hint cache, override w tt entry if exists
+        self.hint_stats.lookups += 1
         hint = self.move_hints.get(hint_key)
+        move_stats = self.hint_stats
+        if hint is not None:
+            self.hint_stats.hits += 1
         if entry is not None and entry.move is not None:
             hint = entry.move
+            move_stats = self.tt_stats
         if hint is not None and hint in moves:
+            if hint != moves[0]:
+                move_stats.promotions += 1
             moves.remove(hint)
             moves.insert(0, hint)
 
