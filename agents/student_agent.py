@@ -51,6 +51,8 @@ class StudentAgent(Agent):
         larges_weight=6,  # num of large goblets in reserve
         mediums_weight=3,  # num of medium goblets in reserve
         smalls_weight=1,  # num of small goblets in reserve
+        vulnerable_threes_weight=-100,  # coverable 3-piece lines
+        vulnerable_twos_weight=-20,  # coverable 2-piece lines
     ) -> None:
         """
         Set up your agent. This runs once per game, before the first move, and must finish
@@ -75,6 +77,8 @@ class StudentAgent(Agent):
                 larges_weight,
                 mediums_weight,
                 smalls_weight,
+                vulnerable_threes_weight,
+                vulnerable_twos_weight,
             ],
             dtype=float,
         )
@@ -363,18 +367,31 @@ class StudentAgent(Agent):
         sizes: NDArray[np.int8],
         player: int,
         opponent: int,
-    ) -> Tuple[int, int, int]:
+        reserves: NDArray[np.int8],
+    ) -> Tuple[int, int, int, int, int]:
         counter = [0] * (WIN_LENGTH + 1)
+        vulnerable_twos, vulnerable_threes = 0, 0
+
+        # small pieces cannot cover anything, so no reserve is equivalent here
+        opponent_max_size = SMALL
+        if reserves[opponent, LARGE] > 0:
+            opponent_max_size = LARGE
+        elif reserves[opponent, MEDIUM] > 0:
+            opponent_max_size = MEDIUM
 
         for line in self.valid_lines:
             count = 0
             blocked = False
+            vulnerable = False
 
             for r, c in line:
                 owner = owners[r, c]
 
                 if owner == player:
                     count += 1
+                    # opponent has piece in reserve that can cover ours
+                    if not vulnerable and sizes[r, c] < opponent_max_size:
+                        vulnerable = True
                 # lines with opponent's large goblet cannot be won, so ignore
                 elif owner == opponent and sizes[r, c] == LARGE:
                     blocked = True
@@ -382,8 +399,13 @@ class StudentAgent(Agent):
 
             if not blocked:
                 counter[count] += 1
+                if vulnerable:
+                    if count == 2:
+                        vulnerable_twos += 1
+                    elif count == 3:
+                        vulnerable_threes += 1
 
-        return counter[1], counter[2], counter[3]
+        return counter[1], counter[2], counter[3], vulnerable_twos, vulnerable_threes
 
     def calculate_board_control(self, owners: NDArray[np.int8], player: int) -> int:
         return int(self.cell_importance[owners == player].sum())
@@ -399,8 +421,12 @@ class StudentAgent(Agent):
             self.board_scanned = True
 
         # compute features
-        my_ones, my_twos, my_threes = self.count_lines(owners, sizes, player, opponent)
-        opp_ones, opp_twos, opp_threes = self.count_lines(owners, sizes, opponent, player)
+        my_ones, my_twos, my_threes, my_vulnerable_twos, my_vulnerable_threes = self.count_lines(
+            owners, sizes, player, opponent, reserves
+        )
+        opp_ones, opp_twos, opp_threes, opp_vulnerable_twos, opp_vulnerable_threes = self.count_lines(
+            owners, sizes, opponent, player, reserves
+        )
 
         my_control, opp_control = (
             self.calculate_board_control(owners, player),
@@ -420,6 +446,8 @@ class StudentAgent(Agent):
                 my_large - opp_large,
                 my_medium - opp_medium,
                 my_small - opp_small,
+                my_vulnerable_threes - opp_vulnerable_threes,
+                my_vulnerable_twos - opp_vulnerable_twos,
             ]
         )
 
