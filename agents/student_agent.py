@@ -3,7 +3,7 @@ import time
 from collections import OrderedDict
 from dataclasses import dataclass
 from enum import Enum, auto
-from math import inf
+from math import inf, nextafter
 from typing import Optional, Tuple
 
 import numpy as np
@@ -310,7 +310,15 @@ class StudentAgent(Agent):
                 # losing later is better than losing earlier
                 score = -999_999 - remaining_depth
             else:
-                # recursively run minimax on next layer
+                # search later moves with a narrow window -> the first gets a full search
+                search_alpha, search_beta = alpha, beta
+                if best_move is not None:
+                    # adj floats form a null window even with fractional weights
+                    if max_turn:
+                        search_beta = min(beta, nextafter(alpha, inf))
+                    else:
+                        search_alpha = max(alpha, nextafter(beta, -inf))
+
                 _, score = self.minimax(
                     new_board,
                     new_reserves,
@@ -319,9 +327,23 @@ class StudentAgent(Agent):
                     not max_turn,
                     curr_depth + 1,
                     max_depth,
-                    alpha,
-                    beta,
+                    search_alpha,
+                    search_beta,
                 )
+
+                # an improvement inside the full window needs an exact search
+                if best_move is not None and alpha < score < beta:
+                    _, score = self.minimax(
+                        new_board,
+                        new_reserves,
+                        player,
+                        opponent,
+                        not max_turn,
+                        curr_depth + 1,
+                        max_depth,
+                        alpha,
+                        beta,
+                    )
 
             # compare to best seen so far
             if (
