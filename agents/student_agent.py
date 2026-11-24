@@ -52,12 +52,17 @@ class StudentAgent(Agent):
         mediums_weight=3,  # num of medium goblets in reserve
         smalls_weight=1,  # num of small goblets in reserve
         vulnerable_threes_weight=-100,  # coverable 3-piece lines
-        vulnerable_twos_weight=-20,  # coverable 2-piece lines
+        vulnerable_twos_weight=-20,
+        fixed_depth: Optional[int] = None,     # None = iterative deepening
+        time_cutoff: Optional[float] = None,   # None = 0.99 * STEP_TIME_LIMIT
     ) -> None:
         """
-        Set up your agent. This runs once per game, before the first move, and must finish
-        within INIT_TIME_LIMIT seconds.
-        """
+                Set up your agent. This runs once per game, before the first move, and must finish
+                within INIT_TIME_LIMIT seconds.
+                """
+        ...
+        self.fixed_depth = fixed_depth
+        self.cutoff = time_cutoff if time_cutoff is not None else 0.99 * STEP_TIME_LIMIT
 
         super().__init__()
         self.name = "StudentAgent"  # do not modify name
@@ -146,6 +151,10 @@ class StudentAgent(Agent):
 
         self.move_hints[hint_key] = move
 
+    def _fallback(self, board, reserves, player) -> Move:
+        moves = helpers.get_valid_moves(board, reserves, player, True)
+        return moves[0]
+    
     def step(
         self,
         board: NDArray[np.int8],
@@ -164,6 +173,12 @@ class StudentAgent(Agent):
         self.eval_cnt = 0
         # killer moves heuristic is scoped to each search ply
         self.killer_moves.clear()
+
+        if self.fixed_depth is not None:
+            self.deadline = inf  # no timeout; harness uses soft_limit=inf for these runs
+            move, _ = self.minimax(board, reserves, player, opponent, True, 0,
+                                    self.fixed_depth, -inf, inf)
+            return move if move is not None else self._fallback(board, reserves, player)
 
         # use ids to search for best move
         depth_limit, best_move = 1, None
@@ -196,6 +211,9 @@ class StudentAgent(Agent):
             self.MOVE_HINT_CACHE_CAP,
             self.hint_stats,
         )
+
+        if best_move is None:  # timed out during depth 1
+            return self._fallback(board, reserves, player)
         logger.debug("======================")
 
         return best_move

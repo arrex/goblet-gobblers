@@ -9,5 +9,4 @@ __pycache__
 *.md
 !README.md
 
-tuning/
 graphify-out/
