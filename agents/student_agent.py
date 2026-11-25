@@ -18,6 +18,88 @@ from store import register_agent
 logger = logging.getLogger(__name__)
 
 
+@dataclass(frozen=True, slots=True)
+class BitBoardState:
+    """
+    Bitboard = binary representation of game state. We store 6 bit boards:
+    3 per player, each one containing the configuration of goblets of each
+    size on the board.
+
+    For a given bitboard, there are 3 possible values:
+        - goblet present
+        - goblet absent
+        - obstacle
+
+    Thus, we need 2 bits to encode these 3 possible values. With 16 cells
+    on the board, this gives us 16 * 2 = 32 bits per bitboard.
+
+    Reserves are stored separately in integers
+    """
+
+    # bitboards
+    player_1_small: int
+    player_1_medium: int
+    player_1_large: int
+    player_2_small: int
+    player_2_medium: int
+    player_2_large: int
+
+    # reserves
+    player_1_small_reserve: int
+    player_1_medium_reserve: int
+    player_1_large_reserve: int
+    player_2_small_reserve: int
+    player_2_medium_reserve: int
+    player_2_large_reserve: int
+
+
+class BitBoardSerde:
+    """
+    Class to convert numpy board and reserves represetnation to binary format.
+    """
+
+    NOTHING = 0b00
+    GOBLET = 0b01
+    BLOCKED = 0b10
+
+    @staticmethod
+    def serialize(board: NDArray[np.int8], reserves: NDArray[np.int8]) -> BitBoardState:
+        """
+        Encode all size slots and reserve counts, preserving covered goblets.
+        """
+
+        # ordering: p1 small, p1 med, p1 large, p2 small, p2 med, p2 large
+        layers = [0] * 6
+        for cell, slots in enumerate(board.reshape(BOARD_SIZE * BOARD_SIZE, 3).tolist()):
+            shift = 2 * cell
+
+            # check any arbitrary size to find obstacle
+            if slots[SMALL] == OBSTACLE:
+                for field in range(len(layers)):
+                    layers[field] |= BitBoardSerde.BLOCKED << shift
+                continue
+
+            for size, owner in enumerate(slots):
+                if owner:
+                    field = (owner - 1) * 3 + size
+                    layers[field] |= BitBoardSerde.GOBLET << shift
+
+        return BitBoardState(
+            player_1_small=layers[0],
+            player_1_medium=layers[1],
+            player_1_large=layers[2],
+            player_2_small=layers[3],
+            player_2_medium=layers[4],
+            player_2_large=layers[5],
+            player_1_small_reserve=int(reserves[1, SMALL]),
+            player_1_medium_reserve=int(reserves[1, MEDIUM]),
+            player_1_large_reserve=int(reserves[1, LARGE]),
+            player_2_small_reserve=int(reserves[2, SMALL]),
+            player_2_medium_reserve=int(reserves[2, MEDIUM]),
+            player_2_large_reserve=int(reserves[2, LARGE]),
+        )
+
+
 class Bound(Enum):
     EXACT = auto()
     LOWER = auto()
