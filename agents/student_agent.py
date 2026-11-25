@@ -52,17 +52,16 @@ class StudentAgent(Agent):
         mediums_weight=3,  # num of medium goblets in reserve
         smalls_weight=1,  # num of small goblets in reserve
         vulnerable_threes_weight=-100,  # coverable 3-piece lines
-        vulnerable_twos_weight=-20,
-        fixed_depth: Optional[int] = None,     # None = iterative deepening
-        time_cutoff: Optional[float] = None,   # None = 0.99 * STEP_TIME_LIMIT
+        vulnerable_twos_weight=-20, # coverable 2-piece lines
+        fixed_depth: Optional[int] = None,  # None = iterative deepening
+        cutoff: Optional[float] = 0.99 * STEP_TIME_LIMIT,  # None = 0.99 * STEP_TIME_LIMIT
     ) -> None:
         """
-                Set up your agent. This runs once per game, before the first move, and must finish
-                within INIT_TIME_LIMIT seconds.
-                """
-        ...
+        Set up your agent. This runs once per game, before the first move, and must finish
+        within INIT_TIME_LIMIT seconds.
+        """
         self.fixed_depth = fixed_depth
-        self.cutoff = time_cutoff if time_cutoff is not None else 0.99 * STEP_TIME_LIMIT
+        self.cutoff = cutoff
 
         super().__init__()
         self.name = "StudentAgent"  # do not modify name
@@ -154,7 +153,7 @@ class StudentAgent(Agent):
     def _fallback(self, board, reserves, player) -> Move:
         moves = helpers.get_valid_moves(board, reserves, player, True)
         return moves[0]
-    
+
     def step(
         self,
         board: NDArray[np.int8],
@@ -176,8 +175,9 @@ class StudentAgent(Agent):
 
         if self.fixed_depth is not None:
             self.deadline = inf  # no timeout; harness uses soft_limit=inf for these runs
-            move, _ = self.minimax(board, reserves, player, opponent, True, 0,
-                                    self.fixed_depth, -inf, inf)
+            move, _ = self.minimax(
+                board, reserves, player, opponent, True, 0, self.fixed_depth, -inf, inf
+            )
             return move if move is not None else self._fallback(board, reserves, player)
 
         # use ids to search for best move
@@ -464,8 +464,8 @@ class StudentAgent(Agent):
         my_ones, my_twos, my_threes, my_vulnerable_twos, my_vulnerable_threes = self.count_lines(
             owners, sizes, player, opponent, reserves
         )
-        opp_ones, opp_twos, opp_threes, opp_vulnerable_twos, opp_vulnerable_threes = self.count_lines(
-            owners, sizes, opponent, player, reserves
+        opp_ones, opp_twos, opp_threes, opp_vulnerable_twos, opp_vulnerable_threes = (
+            self.count_lines(owners, sizes, opponent, player, reserves)
         )
 
         my_control, opp_control = (
