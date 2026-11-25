@@ -60,6 +60,13 @@ class VariantRunner(InProcessRunner):
         super().__init__(spec.file)
         self.spec = spec
         self.name = spec.label
+        self.infos = []      # one entry per step() call: the agent's optional `last_info` dict, else None
+
+    def step(self, snapshot, player, opponent, hard_limit):
+        result = super().step(snapshot, player, opponent, hard_limit)
+        info = getattr(self.agent, "last_info", None)     # e.g. {"depth": 4, "score": 120.0}
+        self.infos.append(dict(info) if isinstance(info, dict) else None)
+        return result
 
     def start(self, seat: int, rules: dict) -> None:
         if rules != constants.current_rules():
@@ -101,12 +108,87 @@ def setup_seeds(start: int = 0, per_setup: int = 1) -> list[int]:
 
 def play_game(seed: int, p1: Spec, p2: Spec, rules: dict, soft_limit: float, max_plies: int):
     """Play one game in this process and return its GameRecord. Raises if an agent fails to load."""
-    rec = World(seed, VariantRunner(p1), VariantRunner(p2),
+    r1, r2 = VariantRunner(p1), VariantRunner(p2)
+    rec = World(seed, r1, r2,
                 allow_moves=rules["allow_moves"], win_length=rules["win_length"],
                 soft_limit=soft_limit, max_plies=max_plies).play()
     if rec.load_error:
         raise RuntimeError(f"agent failed to load (seed {seed}): {rec.load_error}")
+    setattr(rec, "infos", {1: r1.infos, 2: r2.infos})   # kept for the per-game logs
     return rec
+
+
+# ------------------------------------------------------------------ per-game logs
+
+def _describe(m: dict) -> str:
+    size = constants.SIZE_NAMES[m["size"]]
+    if m["src"] is None:
+        return f"places {size} at {tuple(m['dest'])}"
+    return f"moves {size} {tuple(m['src'])} -> {tuple(m['dest'])}"
+
+
+def _outcome(rec, seat: int) -> str:
+    """'win', 'loss' or 'draw' for the agent in `seat`."""
+    if rec.winner == 0:
+        return "draw"
+    return "win" if rec.winner == seat else "loss"
+
+
+def format_game(rec, labels: dict, mine_seat: int, rules: dict, title: str) -> str:
+    """Replay a finished game and return it as text: every move, its timing and search info, the board."""
+    from helpers import Move, execute_move, render_text
+    board, reserves, obstacle, removed = new_game(rec.seed)
+    out = [f"=== {title} ===",
+           f"seed {rec.seed} | obstacle {obstacle} | removed size {constants.SIZE_NAMES[removed]} | rules {rules}",
+           f"P1 = {labels[1]}" + ("   <-- A" if mine_seat == 1 else ""),
+           f"P2 = {labels[2]}" + ("   <-- A" if mine_seat == 2 else ""),
+           f"result: A {_outcome(rec, mine_seat).upper()} by '{rec.reason}' after {rec.plies} plies | "
+           f"strikes P1 {rec.strikes[1]} P2 {rec.strikes[2]}",
+           "(* marks A's moves; 'd' = search depth reached, then the agent's own score: + is good for it)",
+           "", "start position:", render_text(board, reserves), ""]
+    idx = {1: 0, 2: 0}
+    traj = []
+    infos = getattr(rec, "infos", {1: [], 2: []})
+    for m in rec.moves:
+        p = m["player"]
+        if m.get("pass"):
+            out.append(f"ply {m['ply']:3d} | P{p}  passes (no legal placement)")
+            continue
+        info = infos[p][idx[p]] if idx[p] < len(infos[p]) else None
+        idx[p] += 1
+        extra = ""
+        if info:
+            extra = " ".join(f"{k}={v:+.0f}" if k == "score" else f"d{v}" if k == "depth" else f"{k}={v}"
+                             for k, v in info.items())
+            if p == mine_seat and "score" in info:
+                traj.append(f"{m['ply']}:{info['score']:+.0f}")
+        flags = ",".join(m["flags"])
+        if flags:
+            replaced = any(f in ("soft_timeout", "illegal_move", "move_not_allowed", "exception") for f in m["flags"])
+            flags = f"  [{flags}" + (" -> agent's move was replaced by a random one]" if replaced else "]")
+        out.append(f"ply {m['ply']:3d} | P{p}{'*' if p == mine_seat else ' '} | {_describe(m):<30} | "
+                   f"{m['agent_time']:5.2f}s | {extra}{flags}")
+        try:
+            execute_move(board, reserves, p, Move(m["src"], m["dest"], m["size"]), allow_moves=rules["allow_moves"])
+        except ValueError as exc:
+            out.append(f"   (replay failed: {exc})")
+            break
+        out.append(render_text(board, reserves))
+        out.append("")
+    if traj:
+        out.insert(7, "A's own score by ply: " + " ".join(traj))
+    return "\n".join(out)
+
+
+def write_pair_log(log_dir: str, seed: int, a: Spec, b: Spec, rec1, rec2, rules: dict) -> None:
+    """Write one text file with both games of a seed. The file name shows A's result in each game."""
+    os.makedirs(log_dir, exist_ok=True)
+    o1, o2 = _outcome(rec1, 1), _outcome(rec2, 2)
+    name = f"seed{seed:05d}_P1-{o1}_P2-{o2}.txt"
+    g1 = format_game(rec1, {1: a.label, 2: b.label}, 1, rules, f"game 1: A moves first (A = P1) -> {o1}")
+    g2 = format_game(rec2, {1: b.label, 2: a.label}, 2, rules, f"game 2: A moves second (A = P2) -> {o2}")
+    with open(os.path.join(log_dir, name), "w", encoding="utf-8") as f:
+        f.write(g1 + "\n\n\n" + g2 + "\n")
 
 
 def _summarize(rec, seat: int) -> dict:
@@ -135,9 +217,11 @@ def _init_worker(rules: dict) -> None:
 
 def _play_pair(task):
     """Worker: one seed, both seat assignments. Returns (seed, A's two summaries, B's two summaries)."""
-    seed, a, b, rules, soft_limit, max_plies = task
+    seed, a, b, rules, soft_limit, max_plies, log_dir = task
     rec1 = play_game(seed, a, b, rules, soft_limit, max_plies)    # A is player 1
     rec2 = play_game(seed, b, a, rules, soft_limit, max_plies)    # A is player 2
+    if log_dir:
+        write_pair_log(log_dir, seed, a, b, rec1, rec2, rules)
     return seed, [_summarize(rec1, 1), _summarize(rec2, 2)], [_summarize(rec1, 2), _summarize(rec2, 1)]
 
 
@@ -179,17 +263,19 @@ def _aggregate(rows: list[dict]) -> dict:
 
 def match(a: Spec, b: Spec, seeds: list[int], rules: dict | None = None, workers: int = 4,
           soft_limit: float = constants.STEP_TIME_LIMIT, max_plies: int = constants.MAX_PLIES,
-          progress: bool = True, pool=None) -> dict:
+          progress: bool = True, log_dir: str | None = None, pool=None) -> dict:
     """Play A vs B on every seed, both seat assignments (2 * len(seeds) games).
 
     soft_limit: use math.inf for fixed-depth runs so slow moves are never replaced by random ones.
+    progress: print a running score / ETA line.
+    log_dir: if set, write one text file per seed (both games, every move and board) into this folder.
     pool: reuse an existing Pool (from make_pool) to avoid respawn cost across many matches.
     Returns {"a": stats for A, "b": stats for B} where stats has score, ci, W/D/L, timing, strikes.
     """
     rules = rules or DEFAULT_RULES
-    tasks = [(s, a, b, rules, soft_limit, max_plies) for s in seeds]
+    tasks = [(s, a, b, rules, soft_limit, max_plies, log_dir) for s in seeds]
     active = pool if pool is not None else make_pool(rules, workers)
-    out, t0 = [], time.perf_counter()
+    out, t0, ok = [], time.perf_counter(), False
     try:
         for done, res in enumerate(active.imap_unordered(_play_pair, tasks), 1):
             out.append(res)
@@ -200,9 +286,11 @@ def match(a: Spec, b: Spec, seeds: list[int], rules: dict | None = None, workers
                 eta = elapsed / done * (len(tasks) - done)
                 print(f"\r  {games}/{2 * len(tasks)} games | A {100 * pts / games:5.1f}% | "
                       f"elapsed {elapsed / 60:4.1f}m | eta {eta / 60:4.1f}m   ", end="", flush=True)
+        ok = True
     finally:
         if pool is None:
-            active.close(); active.join()
+            active.close() if ok else active.terminate()
+            active.join()
     if progress:
         print()
     rows_a = [r for _, ra, _ in out for r in ra]

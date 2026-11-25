@@ -13,16 +13,16 @@
 
 # ------------------------------------------------------------------ settings
 SEEDS="${SEEDS:-4}"                    # number of setups per match (games = 2 * SEEDS)
-WORKERS="${WORKERS:-7}"                 # parallel games; keep <= physical cores - 1 (time-based search)
+WORKERS="${WORKERS:-4}"                 # parallel games; keep <= physical cores - 1 (time-based search)
 ME="${ME:-agents/student_agent.py}"     # your current agent
 START="${START:-0}"                     # first seed; change it to test on a different set of boards
 EXTRA_ARGS="${EXTRA_ARGS:-}"            # extra options passed to compare.py
+GAME_LOGS="${GAME_LOGS:-1}"             # 1 = also write one move-by-move file per seed (both games); 0 = off
 
 # Opponents (paths relative to the project root, or registry names like greedy_agent)
 AGENTS=(
   "backtest/minimax_agent.py"
-  "backtest/weighted_agent.py"
-  "agents/random_agent.py"
+  "greedy_agent"
 )
 # ------------------------------------------------------------------
 
@@ -73,10 +73,14 @@ for OPP in "${AGENTS[@]}"; do
   echo "[$N/${#AGENTS[@]}] $ME  vs  $OPP"
   T0=$SECONDS
 
+  GDIR="$OUT/games_${N}_${NAME}"
+  LOG_OPT=()
+  [ "$GAME_LOGS" = "1" ] && LOG_OPT=(--game_logs "$GDIR")
+
   # tee shows the live progress bar in the terminal and keeps the raw output (with \r updates)
   # shellcheck disable=SC2086
   "$PY" -u tuning/compare.py --a "$ME" --b "$OPP" --seeds "$SEEDS" --start "$START" \
-        --workers "$WORKERS" $EXTRA_ARGS 2>&1 | tee "$RAW"
+        --workers "$WORKERS" "${LOG_OPT[@]}" $EXTRA_ARGS 2>&1 | tee "$RAW"
   STATUS=${PIPESTATUS[0]}
   MINUTES=$(( (SECONDS - T0 + 30) / 60 ))
 
@@ -92,6 +96,10 @@ for OPP in "${AGENTS[@]}"; do
   # one line per opponent in the summary: the part of A's result line after "label :"
   LINE="$(grep '^A:' "$RES" | sed 's/^A: .* : *//')"
   printf '%-34s %s  (%s min)\n' "$OPP" "$LINE" "$MINUTES" | tee -a "$SUMMARY"
+  if [ "$GAME_LOGS" = "1" ] && [ -d "$GDIR" ]; then
+    LOSSES="$(ls "$GDIR" | grep -c 'loss')"
+    echo "    game logs: $GDIR  ($LOSSES of $SEEDS seed files contain a loss; look for names with 'loss')" | tee -a "$SUMMARY"
+  fi
 done
 
 TOTAL=$(( (SECONDS - T_ALL + 30) / 60 ))
