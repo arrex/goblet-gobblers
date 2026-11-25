@@ -24,7 +24,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__)))) 
 
 import constants
 from helpers import new_game
-from runners import InProcessRunner, AgentLoadError, AgentInitTimeout, load_agent_class
+from runners import SubprocessRunner, InProcessRunner, AgentLoadError, AgentInitTimeout, load_agent_class
 from world import World
 
 DEFAULT_RULES = {"allow_moves": True, "win_length": 4}
@@ -106,15 +106,20 @@ def setup_seeds(start: int = 0, per_setup: int = 1) -> list[int]:
 
 # ------------------------------------------------------------------ playing games
 
-def play_game(seed: int, p1: Spec, p2: Spec, rules: dict, soft_limit: float, max_plies: int):
+def play_game(seed: int, p1: Spec, p2: Spec, rules: dict, soft_limit: float, max_plies: int, strict: bool = False):
     """Play one game in this process and return its GameRecord. Raises if an agent fails to load."""
-    r1, r2 = VariantRunner(p1), VariantRunner(p2)
+    if strict:
+        if p1.kwargs or p2.kwargs:
+            raise ValueError("strict mode does not support agent constructor arguments")
+        r1, r2 = (SubprocessRunner(s.file, limits={"max_plies": max_plies}) for s in (p1, p2))
+    else:
+        r1, r2 = VariantRunner(p1), VariantRunner(p2)
     rec = World(seed, r1, r2,
                 allow_moves=rules["allow_moves"], win_length=rules["win_length"],
                 soft_limit=soft_limit, max_plies=max_plies).play()
     if rec.load_error:
         raise RuntimeError(f"agent failed to load (seed {seed}): {rec.load_error}")
-    setattr(rec, "infos", {1: r1.infos, 2: r2.infos})   # kept for the per-game logs
+    setattr(rec, "infos", {1: getattr(r1, "infos", []), 2: getattr(r2, "infos", [])})   # kept for the per-game logs
     return rec
 
 
@@ -217,9 +222,9 @@ def _init_worker(rules: dict) -> None:
 
 def _play_pair(task):
     """Worker: one seed, both seat assignments. Returns (seed, A's two summaries, B's two summaries)."""
-    seed, a, b, rules, soft_limit, max_plies, log_dir = task
-    rec1 = play_game(seed, a, b, rules, soft_limit, max_plies)    # A is player 1
-    rec2 = play_game(seed, b, a, rules, soft_limit, max_plies)    # A is player 2
+    seed, a, b, rules, soft_limit, max_plies, log_dir, strict = task
+    rec1 = play_game(seed, a, b, rules, soft_limit, max_plies, strict)    # A is player 1
+    rec2 = play_game(seed, b, a, rules, soft_limit, max_plies, strict)    # A is player 2
     if log_dir:
         write_pair_log(log_dir, seed, a, b, rec1, rec2, rules)
     return seed, [_summarize(rec1, 1), _summarize(rec2, 2)], [_summarize(rec1, 2), _summarize(rec2, 1)]
@@ -263,18 +268,19 @@ def _aggregate(rows: list[dict]) -> dict:
 
 def match(a: Spec, b: Spec, seeds: list[int], rules: dict | None = None, workers: int = 4,
           soft_limit: float = constants.STEP_TIME_LIMIT, max_plies: int = constants.MAX_PLIES,
-          progress: bool = True, log_dir: str | None = None, pool=None) -> dict:
+          progress: bool = True, log_dir: str | None = None, pool=None, strict: bool = False) -> dict:
     """Play A vs B on every seed, both seat assignments (2 * len(seeds) games).
 
     soft_limit: use math.inf for fixed-depth runs so slow moves are never replaced by random ones.
     progress: print a running score / ETA line.
     log_dir: if set, write one text file per seed (both games, every move and board) into this folder.
+    strict: run agents in tournament subprocesses (no constructor overrides or search telemetry).
     pool: reuse an existing Pool (from make_pool) to avoid respawn cost across many matches.
     Returns {"a": stats for A, "b": stats for B} where stats has score, ci, W/D/L, timing, strikes.
     """
     rules = rules or DEFAULT_RULES
-    tasks = [(s, a, b, rules, soft_limit, max_plies, log_dir) for s in seeds]
-    active = pool if pool is not None else make_pool(rules, workers)
+    tasks = [(s, a, b, rules, soft_limit, max_plies, log_dir, strict) for s in seeds]
+    active = pool if pool is not None else make_pool(rules, workers, strict=strict)
     out, t0, ok = [], time.perf_counter(), False
     try:
         for done, res in enumerate(active.imap_unordered(_play_pair, tasks), 1):
@@ -298,9 +304,14 @@ def match(a: Spec, b: Spec, seeds: list[int], rules: dict | None = None, workers
     return {"a": _aggregate(rows_a), "b": _aggregate(rows_b)}
 
 
-def make_pool(rules: dict | None = None, workers: int = 4):
-    """A spawn Pool whose workers have the rule flags set before importing any agent."""
+def make_pool(rules: dict | None = None, workers: int = 4, strict: bool = False):
+    """Use process workers normally, or threads coordinating subprocess agents in strict mode."""
     rules = rules or DEFAULT_RULES
+    if strict:
+        # Daemonic process-pool workers cannot spawn sandboxed agents.
+        from multiprocessing.pool import ThreadPool
+        _init_worker(rules)
+        return ThreadPool(workers)
     return mp.get_context("spawn").Pool(workers, initializer=_init_worker, initargs=(rules,))
 
 

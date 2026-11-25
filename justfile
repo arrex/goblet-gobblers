@@ -50,3 +50,7 @@ profile limit="25" output="":
 
 benchmark agent="student_agent":
     .venv/bin/python scripts/benchmark.py --agent {{quote(agent)}}
+
+
+rr workers="4" seeds="12" strict="false":
+    .venv/bin/python tuning/round_robin.py --workers {{quote(workers)}} --seeds {{quote(seeds)}} {{ if strict == "true" { "--strict" } else { "" } }}

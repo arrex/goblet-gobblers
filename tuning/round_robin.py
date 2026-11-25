@@ -2,6 +2,11 @@
 
 Every pair plays once, on the same seeds, in seat-swapped pairs (games per match = 2 * seeds).
 Prints a standings table ranked by score, a head-to-head matrix, and saves everything to results/.
+Game logs are saved by default under <output prefix>_games/, with one folder per matchup.
+Each seed file contains both seat assignments; filenames show the first listed agent's outcomes.
+Use --no_game_logs to disable logging or --game_logs DIR to choose the destination.
+Use --strict for tournament subprocess protections. Strict mode cannot use constructor
+overrides or unlimited time; its game logs omit agent-internal search depth and scores.
 
 Run from the project root. Examples:
     python tuning/round_robin.py --seeds 12 --workers 7                 # quick pass
@@ -68,6 +73,11 @@ def main():
     p.add_argument("--win_length", type=int, choices=[3, 4], default=4)
     p.add_argument("--unlimited_time", action="store_true", help="no soft time limit (fixed-depth agents)")
     p.add_argument("--out", default=None, help="output prefix (default results/roundrobin_<timestamp>)")
+    logs = p.add_mutually_exclusive_group()
+    logs.add_argument("--game_logs", metavar="DIR",
+                      help="game log root (default <output prefix>_games)")
+    logs.add_argument("--no_game_logs", action="store_true", help="disable per-game logs")
+    p.add_argument("--strict", action="store_true", help="run agents in tournament subprocesses")
     args = p.parse_args()
 
     if args.agents:
@@ -85,6 +95,10 @@ def main():
         raise SystemExit("error: need at least two agents")
 
     specs = make_specs(entries)
+    if args.strict and args.unlimited_time:
+        p.error("--strict cannot be combined with --unlimited_time")
+    if args.strict and any(s.kwargs for s in specs):
+        p.error("--strict does not support agent constructor arguments (@key=value)")
     rules = {"allow_moves": True, "win_length": args.win_length}
     seeds = setup_seeds(args.start)[: args.seeds]
     soft = math.inf if args.unlimited_time else 2.0
@@ -92,6 +106,7 @@ def main():
 
     stamp = time.strftime("%Y%m%d_%H%M%S")
     prefix = args.out or f"results/roundrobin_{stamp}"
+    log_root = None if args.no_game_logs else (args.game_logs or prefix + "_games")
     os.makedirs(os.path.dirname(prefix) or ".", exist_ok=True)
     txt = open(prefix + ".txt", "w", encoding="utf-8")
 
@@ -101,16 +116,18 @@ def main():
         txt.flush()
 
     emit(f"round robin | {len(specs)} agents | {len(pairs)} matches | {2 * len(seeds)} games each | "
-         f"rules {rules} | workers {args.workers} | soft_limit {soft}")
+         f"rules {rules} | workers {args.workers} | soft_limit {soft} | strict {args.strict}")
     for i, s in enumerate(specs, 1):
         emit(f"  {i:2d}. {s.label}   ({s.file})")
+    if log_root:
+        emit(f"game logs: {log_root}/ (matchup folders use the agent numbers above; A is the first agent)")
     emit("")
 
     tot = {s.label: {"W": 0, "D": 0, "L": 0, "games": 0, "t_max": 0.0, "soft": 0, "illegal": 0,
                      "exc": 0, "forfeits": 0} for s in specs}
     h2h = {}                                   # (i, j) -> A's score against j
     t_all = time.perf_counter()
-    pool = make_pool(rules, args.workers)
+    pool = make_pool(rules, args.workers, strict=args.strict)
 
     def add(label, st):
         t = tot[label]
@@ -125,12 +142,16 @@ def main():
             done += 1
             a, b = specs[i], specs[j]
             emit(f"[{done}/{len(pairs)}] {a.label}  vs  {b.label}")
-            res = match(a, b, seeds, rules, args.workers, soft, progress=True, pool=pool)
+            log_dir = os.path.join(log_root, f"{i + 1:02d}_vs_{j + 1:02d}") if log_root else None
+            res = match(a, b, seeds, rules, args.workers, soft, progress=True, pool=pool,
+                        log_dir=log_dir, strict=args.strict)
             add(a.label, res["a"]); add(b.label, res["b"])
             h2h[(i, j)], h2h[(j, i)] = res["a"]["score"], res["b"]["score"]
             ra = res["a"]
             emit(f"    {a.label}: {100 * ra['score']:5.1f}%  W{ra['W']} D{ra['D']} L{ra['L']}   "
                  f"({(time.perf_counter() - t_all) / 60:.1f} min elapsed)")
+            if log_dir:
+                emit(f"    game logs: {log_dir}/ (filenames show {a.label}'s results; look for 'loss')")
     except KeyboardInterrupt:
         pool.terminate()
         emit("\ninterrupted: standings below cover the matches that finished")
