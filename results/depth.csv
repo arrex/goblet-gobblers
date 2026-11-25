@@ -1,0 +1,6 @@
+variant,mean_score,t_max,t_mean,feasible,soft_timeouts
+depth2,0.5,0.345,0.0205,True,0
+depth3,0.5,2.493,0.2946,False,0
+depth4,0.5417,49.324,1.8109,False,0
+depth5,0.6042,333.19,15.5754,False,0
+ids,0.7083,1.987,1.948,False,0

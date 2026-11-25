@@ -1,0 +1,26 @@
+4 seeds -> 8 games, rules {'allow_moves': True, 'win_length': 4}, workers 7
+
+
+
+WARNING: D:\SDR-H2_Data\McGill\Fall 2026\COMP 424\goblet-gobblers\agents\random_agent.py registered 'random_agent', expected 'student_agent'; using it anyway
+
+WARNING: D:\SDR-H2_Data\McGill\Fall 2026\COMP 424\goblet-gobblers\agents\random_agent.py registered 'random_agent', expected 'student_agent'; using it anyway
+
+WARNING: D:\SDR-H2_Data\McGill\Fall 2026\COMP 424\goblet-gobblers\agents\random_agent.py registered 'random_agent', expected 'student_agent'; using it anyway
+
+WARNING: D:\SDR-H2_Data\McGill\Fall 2026\COMP 424\goblet-gobblers\agents\random_agent.py registered 'random_agent', expected 'student_agent'; using it anyway
+
+WARNING: D:\SDR-H2_Data\McGill\Fall 2026\COMP 424\goblet-gobblers\agents\random_agent.py registered 'random_agent', expected 'student_agent'; using it anyway
+
+WARNING: D:\SDR-H2_Data\McGill\Fall 2026\COMP 424\goblet-gobblers\agents\random_agent.py registered 'random_agent', expected 'student_agent'; using it anyway
+
+WARNING: D:\SDR-H2_Data\McGill\Fall 2026\COMP 424\goblet-gobblers\agents\random_agent.py registered 'random_agent', expected 'student_agent'; using it anyway
+
+
+
+A:agents/student_agent.py : 100.0% [67.6, 100.0]  W8 D0 L0  t_max 1.98s mean 1.679s  soft 0 illegal 0 exc 0 forfeits 0
+
+B:agents/random_agent.py :   0.0% [ 0.0, 32.4]  W0 D0 L8  t_max 0.00s mean 0.000s  soft 0 illegal 0 exc 0 forfeits 0
+
+as P1: 100%   as P2: 100%   (A's score by seat)
+

@@ -1,0 +1,10 @@
+4 seeds -> 8 games, rules {'allow_moves': True, 'win_length': 4}, workers 7
+
+
+
+A:agents/student_agent.py :  62.5% [30.6, 86.3]  W2 D6 L0  t_max 1.98s mean 1.968s  soft 0 illegal 0 exc 0 forfeits 0
+
+B:backtest/minimax_agent.py :  37.5% [13.7, 69.4]  W0 D6 L2  t_max 0.67s mean 0.184s  soft 0 illegal 0 exc 0 forfeits 0
+
+as P1: 62%   as P2: 62%   (A's score by seat)
+

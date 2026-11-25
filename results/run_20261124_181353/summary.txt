@@ -1,0 +1,9 @@
+run 20261124_181353 | me=agents/student_agent.py | seeds=4 (games per match: 8) | workers=4 | start=0
+------------------------------------------------------------------------------------------
+backtest/minimax_agent.py          50.0% [21.5, 78.5]  W0 D8 L0  t_max 1.98s mean 1.980s  soft 0 illegal 0 exc 0 forfeits 0  (4 min)
+    game logs: results/run_20261124_181353/games_1_minimax_agent  (0 of 4 seed files contain a loss; look for names with 'loss')
+greedy_agent                       100.0% [67.6, 100.0]  W8 D0 L0  t_max 1.98s mean 1.795s  soft 0 illegal 0 exc 0 forfeits 0  (1 min)
+    game logs: results/run_20261124_181353/games_2_greedy_agent  (0 of 4 seed files contain a loss; look for names with 'loss')
+------------------------------------------------------------------------------------------
+score = your agent's (W + 0.5*D) / games, with a 95% interval; ACCEPT a result only if the
+lower end of the interval is above 50%. total time: 5 min

@@ -1,0 +1,75 @@
+round robin | 7 agents | 21 matches | 24 games each | rules {'allow_moves': True, 'win_length': 4} | workers 7 | soft_limit 2.0
+   1. student_agent   (agents/student_agent.py)
+   2. memory_weighted_agent   (backtest\memory_weighted_agent.py)
+   3. minimax_agent   (backtest\minimax_agent.py)
+   4. move_hint_agent   (backtest\move_hint_agent.py)
+   5. mtdf_agent   (backtest\mtdf_agent.py)
+   6. pvs_agent   (backtest\pvs_agent.py)
+   7. weighted_agent   (backtest\weighted_agent.py)
+
+[1/21] student_agent  vs  memory_weighted_agent
+    student_agent:  68.8%  W10 D13 L1   (11.2 min elapsed)
+[2/21] student_agent  vs  minimax_agent
+    student_agent:  66.7%  W10 D12 L2   (18.5 min elapsed)
+[3/21] student_agent  vs  move_hint_agent
+    student_agent:  60.4%  W6 D17 L1   (31.5 min elapsed)
+[4/21] student_agent  vs  mtdf_agent
+    student_agent:  47.9%  W3 D17 L4   (44.6 min elapsed)
+[5/21] student_agent  vs  pvs_agent
+    student_agent:  58.3%  W7 D14 L3   (56.1 min elapsed)
+[6/21] student_agent  vs  weighted_agent
+    student_agent:  64.6%  W7 D17 L0   (69.4 min elapsed)
+[7/21] memory_weighted_agent  vs  minimax_agent
+    memory_weighted_agent:  47.9%  W0 D23 L1   (76.6 min elapsed)
+[8/21] memory_weighted_agent  vs  move_hint_agent
+    memory_weighted_agent:  25.0%  W1 D10 L13   (87.3 min elapsed)
+[9/21] memory_weighted_agent  vs  mtdf_agent
+    memory_weighted_agent:  35.4%  W0 D17 L7   (99.1 min elapsed)
+[10/21] memory_weighted_agent  vs  pvs_agent
+    memory_weighted_agent:  35.4%  W2 D13 L9   (110.3 min elapsed)
+[11/21] memory_weighted_agent  vs  weighted_agent
+    memory_weighted_agent:  54.2%  W2 D22 L0   (123.5 min elapsed)
+[12/21] minimax_agent  vs  move_hint_agent
+    minimax_agent:  37.5%  W0 D18 L6   (130.4 min elapsed)
+[13/21] minimax_agent  vs  mtdf_agent
+    minimax_agent:  29.2%  W2 D10 L12   (136.5 min elapsed)
+[14/21] minimax_agent  vs  pvs_agent
+    minimax_agent:  33.3%  W2 D12 L10   (143.0 min elapsed)
+[15/21] minimax_agent  vs  weighted_agent
+    minimax_agent:  50.0%  W0 D24 L0   (150.2 min elapsed)
+[16/21] move_hint_agent  vs  mtdf_agent
+    move_hint_agent:  39.6%  W4 D11 L9   (161.3 min elapsed)
+[17/21] move_hint_agent  vs  pvs_agent
+    move_hint_agent:  35.4%  W2 D13 L9   (173.2 min elapsed)
+[18/21] move_hint_agent  vs  weighted_agent
+    move_hint_agent:  47.9%  W0 D23 L1   (186.5 min elapsed)
+[19/21] mtdf_agent  vs  pvs_agent
+    mtdf_agent:  45.8%  W6 D10 L8   (197.8 min elapsed)
+[20/21] mtdf_agent  vs  weighted_agent
+    mtdf_agent:  58.3%  W5 D18 L1   (211.0 min elapsed)
+[21/21] pvs_agent  vs  weighted_agent
+    pvs_agent:  60.4%  W6 D17 L1   (223.0 min elapsed)
+
+=== standings (ranked by score) ===
+ #  agent                  games     W    D    L   score%    win%   t_max  strikes(soft/illegal/exc)  forfeits
+ 1  student_agent            144    43   90   11    61.1%   29.9%   2.06s  4/0/0                0
+ 2  pvs_agent                144    45   79   20    58.7%   31.2%   2.05s  5/0/0                0
+ 3  mtdf_agent               144    43   83   18    58.7%   29.9%   2.06s  7/0/0                0
+ 4  move_hint_agent          144    26   92   26    50.0%   18.1%   2.07s  8/0/0                0
+ 5  weighted_agent           144     3  121   20    44.1%    2.1%   1.99s  0/0/0                0
+ 6  minimax_agent            144     7   99   38    39.2%    4.9%   1.03s  0/0/0                0
+ 7  memory_weighted_agent    144     6   98   40    38.2%    4.2%   2.02s  4/0/0                0
+
+=== head-to-head: row agent's score % against column agent ===
+         1     2     3     4     5     6     7
+  1      -    69    67    60    48    58    65   student_agent
+  2     31     -    48    25    35    35    54   memory_weighted_agent
+  3     33    52     -    38    29    33    50   minimax_agent
+  4     40    75    62     -    40    35    48   move_hint_agent
+  5     52    65    71    60     -    46    58   mtdf_agent
+  6     42    65    67    65    54     -    60   pvs_agent
+  7     35    46    50    52    42    40     -   weighted_agent
+
+total time: 223.0 min
+score% = (W + 0.5 D) / games, win% = W / games. With many draws the score sits near 50%,
+so a few points of difference between neighbours is within noise; compare W and L too.
