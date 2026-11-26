@@ -37,20 +37,20 @@ class BitBoardState:
     """
 
     # bitboards
-    player_1_small: int
-    player_1_medium: int
-    player_1_large: int
-    player_2_small: int
-    player_2_medium: int
-    player_2_large: int
+    player_small: int
+    player_medium: int
+    player_large: int
+    opponent_small: int
+    opponent_medium: int
+    opponent_large: int
 
     # reserves
-    player_1_small_reserve: int
-    player_1_medium_reserve: int
-    player_1_large_reserve: int
-    player_2_small_reserve: int
-    player_2_medium_reserve: int
-    player_2_large_reserve: int
+    player_small_reserve: int
+    player_medium_reserve: int
+    player_large_reserve: int
+    opponent_small_reserve: int
+    opponent_medium_reserve: int
+    opponent_large_reserve: int
 
 
 class BitBoardSerde:
@@ -61,14 +61,18 @@ class BitBoardSerde:
     NOTHING = 0b00
     GOBLET = 0b01
     BLOCKED = 0b10
+    # mask to find cells with goblets -> 0b01010101... (repeat 01 for each cell on board)
+    GOBLET_MASK = sum(0b01 << (2 * cell) for cell in range(BOARD_SIZE * BOARD_SIZE))
 
     @staticmethod
-    def serialize(board: NDArray[np.int8], reserves: NDArray[np.int8]) -> BitBoardState:
+    def serialize(
+        board: NDArray[np.int8], reserves: NDArray[np.int8], player: int, opponent: int
+    ) -> BitBoardState:
         """
-        Encode all size slots and reserve counts, preserving covered goblets.
+        Encode all size slots and reserve counts.
         """
 
-        # ordering: p1 small, p1 med, p1 large, p2 small, p2 med, p2 large
+        # Ordering: player small/medium/large, then opponent small/medium/large.
         layers = [0] * 6
         for cell, slots in enumerate(board.reshape(BOARD_SIZE * BOARD_SIZE, 3).tolist()):
             shift = 2 * cell
@@ -80,23 +84,24 @@ class BitBoardSerde:
                 continue
 
             for size, owner in enumerate(slots):
-                if owner:
-                    field = (owner - 1) * 3 + size
-                    layers[field] |= BitBoardSerde.GOBLET << shift
+                if owner == player:
+                    layers[size] |= BitBoardSerde.GOBLET << shift
+                elif owner == opponent:
+                    layers[3 + size] |= BitBoardSerde.GOBLET << shift
 
         return BitBoardState(
-            player_1_small=layers[0],
-            player_1_medium=layers[1],
-            player_1_large=layers[2],
-            player_2_small=layers[3],
-            player_2_medium=layers[4],
-            player_2_large=layers[5],
-            player_1_small_reserve=int(reserves[1, SMALL]),
-            player_1_medium_reserve=int(reserves[1, MEDIUM]),
-            player_1_large_reserve=int(reserves[1, LARGE]),
-            player_2_small_reserve=int(reserves[2, SMALL]),
-            player_2_medium_reserve=int(reserves[2, MEDIUM]),
-            player_2_large_reserve=int(reserves[2, LARGE]),
+            player_small=layers[0],
+            player_medium=layers[1],
+            player_large=layers[2],
+            opponent_small=layers[3],
+            opponent_medium=layers[4],
+            opponent_large=layers[5],
+            player_small_reserve=int(reserves[player, SMALL]),
+            player_medium_reserve=int(reserves[player, MEDIUM]),
+            player_large_reserve=int(reserves[player, LARGE]),
+            opponent_small_reserve=int(reserves[opponent, SMALL]),
+            opponent_medium_reserve=int(reserves[opponent, MEDIUM]),
+            opponent_large_reserve=int(reserves[opponent, LARGE]),
         )
 
 
@@ -134,7 +139,7 @@ class StudentAgent(Agent):
         mediums_weight=3,  # num of medium goblets in reserve
         smalls_weight=1,  # num of small goblets in reserve
         vulnerable_threes_weight=-100,  # coverable 3-piece lines
-        vulnerable_twos_weight=-20, # coverable 2-piece lines
+        vulnerable_twos_weight=-20,  # coverable 2-piece lines
         fixed_depth: Optional[int] = None,  # None = iterative deepening
         cutoff: Optional[float] = 0.99 * STEP_TIME_LIMIT,  # None = 0.99 * STEP_TIME_LIMIT
     ) -> None:
@@ -152,8 +157,7 @@ class StudentAgent(Agent):
         self.cutoff = 0.99 * STEP_TIME_LIMIT
 
         self.board_scanned = False
-        self.valid_lines = []  # cache lines that don't contain obstacle
-        self.cell_importance = np.zeros((BOARD_SIZE, BOARD_SIZE), dtype=np.int8)
+        self.valid_lines: list[int] = []  # 2-bit cell masks excluding obstacle lines
         self.eval_weights = np.array(
             [
                 threes_weight,
@@ -183,20 +187,26 @@ class StudentAgent(Agent):
         self.tt_stats = CacheStats()
         self.hint_stats = CacheStats()
 
-    def scan_board(self, owners: NDArray[np.int8]):
+    def scan_board(self, state: BitBoardState) -> None:
         """
-        Count num of winning lines going through each cell to compute cell weights.
-        Also cache which lines contain the obstacle for faster lookups.
+        Cache winning-line bit masks that don't include the line w the obstacle.
         """
 
-        for i, line in enumerate(helpers.LINES[WIN_LENGTH]):
-            if any(owners[r, c] == OBSTACLE for r, c in line):
-                continue
+        # goblet = 01, obstacle = 10
+        #
+        # logical shift right to make obstacle's high bit go into low bit
+        # and goblet low bit into prev cell's high bit pos
+        #
+        # then, can use goblet mask (on low bits) to find obstacle
+        obstacles = (state.player_small >> 1) & BitBoardSerde.GOBLET_MASK
 
-            self.valid_lines.append(line)
+        self.valid_lines = []
+        for line in helpers.LINES[WIN_LENGTH]:
+            # generate mask for line -> composed of '01' 2-bit segments
+            mask = sum(1 << (2 * (r * BOARD_SIZE + c)) for r, c in line)
 
-            for r, c in line:
-                self.cell_importance[r, c] += 1
+            if not mask & obstacles:
+                self.valid_lines.append(mask)
 
     def get_cache_keys(
         self, board: NDArray[np.int8], reserves: NDArray[np.int8], player: int, remaining_moves: int
@@ -484,80 +494,119 @@ class StudentAgent(Agent):
         return best_move, best_score
 
     def count_lines(
-        self,
-        owners: NDArray[np.int8],
-        sizes: NDArray[np.int8],
-        player: int,
-        opponent: int,
-        reserves: NDArray[np.int8],
-    ) -> Tuple[int, int, int, int, int]:
-        counter = [0] * (WIN_LENGTH + 1)
-        vulnerable_twos, vulnerable_threes = 0, 0
+        self, player_top_view: int, player_vulnerable_top_view: int, opponent_large: int
+    ) -> tuple[int, int, int, int, int, int]:
+        """
+        Count line features and control from visible-piece masks.
 
-        # small pieces cannot cover anything, so no reserve is equivalent here
-        opponent_max_size = SMALL
-        if reserves[opponent, LARGE] > 0:
-            opponent_max_size = LARGE
-        elif reserves[opponent, MEDIUM] > 0:
-            opponent_max_size = MEDIUM
+        Player top view = bitboard state encoding top view of player's
+            pieces on the board
+
+        Player vulnerable top view = bitboard state encoding vulnerable
+            pieces (ones that can be covered by opp pieces in reserve)
+
+        Opponent large = bitboard state marking cells containing enemy
+            large pieces
+        """
+
+        counter = [0] * (WIN_LENGTH + 1)
+        vulnerable_twos = vulnerable_threes = 0
+        control = 0
 
         for line in self.valid_lines:
-            count = 0
-            blocked = False
-            vulnerable = False
+            # goblet = 01 -> count 1 bits
+            cnt = (player_top_view & line).bit_count()
 
-            for r, c in line:
-                owner = owners[r, c]
+            # control includes every valid line, even yone blocked by an enemy large
+            # piece on 3 valid lines contributes 3 times
+            # piece on 2 valid lines contributes twice
+            # piece on 1 valid line contributes only once
+            control += cnt
 
-                if owner == player:
-                    count += 1
-                    # opponent has piece in reserve that can cover ours
-                    if not vulnerable and sizes[r, c] < opponent_max_size:
-                        vulnerable = True
-                # lines with opponent's large goblet cannot be won, so ignore
-                elif owner == opponent and sizes[r, c] == LARGE:
-                    blocked = True
-                    break
+            # cannot win w opponent large blocking line
+            if opponent_large & line:
+                continue
 
-            if not blocked:
-                counter[count] += 1
-                if vulnerable:
-                    if count == 2:
-                        vulnerable_twos += 1
-                    elif count == 3:
-                        vulnerable_threes += 1
+            counter[cnt] += 1
 
-        return counter[1], counter[2], counter[3], vulnerable_twos, vulnerable_threes
+            # check if there is at least one vulnerable piece in curr line
+            vulnerable_cnt = (player_vulnerable_top_view & line).bit_count()
+            if vulnerable_cnt > 0:
+                if cnt == 2:
+                    vulnerable_twos += 1
+                elif cnt == 3:
+                    vulnerable_threes += 1
 
-    def calculate_board_control(self, owners: NDArray[np.int8], player: int) -> int:
-        return int(self.cell_importance[owners == player].sum())
+        return counter[1], counter[2], counter[3], vulnerable_twos, vulnerable_threes, control
 
     def eval(
         self, board: NDArray[np.int8], reserves: NDArray[np.int8], player: int, opponent: int
     ) -> float:
         self.eval_cnt += 1
-        owners, sizes = helpers.top_view(board)
+
+        state = BitBoardSerde.serialize(board, reserves, player, opponent)
 
         if not self.board_scanned:
-            self.scan_board(owners)
+            self.scan_board(state)
             self.board_scanned = True
 
-        # compute features
-        my_ones, my_twos, my_threes, my_vulnerable_twos, my_vulnerable_threes = self.count_lines(
-            owners, sizes, player, opponent, reserves
+        # bitboard holding large goblets for both players
+        large = (state.player_large | state.opponent_large) & BitBoardSerde.GOBLET_MASK
+        # bitboard holding med goblets for both players
+        medium = (state.player_medium | state.opponent_medium) & BitBoardSerde.GOBLET_MASK
+
+        my_small, my_medium, my_large = (
+            # small visible if nothing larger (large or med) covers it
+            state.player_small & BitBoardSerde.GOBLET_MASK & ~(large | medium),
+            # medium visible if nothing larger (large) covers it
+            state.player_medium & BitBoardSerde.GOBLET_MASK & ~large,
+            # nothing can cover large
+            state.player_large & BitBoardSerde.GOBLET_MASK,
         )
-        opp_ones, opp_twos, opp_threes, opp_vulnerable_twos, opp_vulnerable_threes = (
-            self.count_lines(owners, sizes, opponent, player, reserves)
+        opp_small, opp_medium, opp_large = (
+            state.opponent_small & BitBoardSerde.GOBLET_MASK & ~(large | medium),
+            state.opponent_medium & BitBoardSerde.GOBLET_MASK & ~large,
+            state.opponent_large & BitBoardSerde.GOBLET_MASK,
         )
 
-        my_control, opp_control = (
-            self.calculate_board_control(owners, player),
-            self.calculate_board_control(owners, opponent),
+        my_reserves = (
+            state.player_small_reserve,
+            state.player_medium_reserve,
+            state.player_large_reserve,
+        )
+        opp_reserves = (
+            state.opponent_small_reserve,
+            state.opponent_medium_reserve,
+            state.opponent_large_reserve,
         )
 
-        my_large, opp_large = reserves[player, LARGE], reserves[opponent, LARGE]
-        my_medium, opp_medium = reserves[player, MEDIUM], reserves[opponent, MEDIUM]
-        my_small, opp_small = reserves[player, SMALL], reserves[opponent, SMALL]
+        # vulnerable pieces on board considers only larger pieces in adversary's reserve
+        my_vulnerable = 0
+        if opp_reserves[LARGE] > 0:
+            my_vulnerable = my_small | my_medium
+        elif opp_reserves[MEDIUM] > 0:
+            my_vulnerable = my_small
+
+        opp_vulnerable = 0
+        if my_reserves[LARGE] > 0:
+            opp_vulnerable = opp_small | opp_medium
+        elif my_reserves[MEDIUM] > 0:
+            opp_vulnerable = opp_small
+
+        my_ones, my_twos, my_threes, my_vulnerable_twos, my_vulnerable_threes, my_control = (
+            self.count_lines(
+                player_top_view=my_small | my_medium | my_large,
+                player_vulnerable_top_view=my_vulnerable,
+                opponent_large=opp_large,
+            )
+        )
+        opp_ones, opp_twos, opp_threes, opp_vulnerable_twos, opp_vulnerable_threes, opp_control = (
+            self.count_lines(
+                player_top_view=opp_small | opp_medium | opp_large,
+                player_vulnerable_top_view=opp_vulnerable,
+                opponent_large=my_large,
+            )
+        )
 
         features = np.array(
             [
@@ -565,13 +614,11 @@ class StudentAgent(Agent):
                 my_twos - opp_twos,
                 my_ones - opp_ones,
                 my_control - opp_control,
-                my_large - opp_large,
-                my_medium - opp_medium,
-                my_small - opp_small,
+                my_reserves[LARGE] - opp_reserves[LARGE],
+                my_reserves[MEDIUM] - opp_reserves[MEDIUM],
+                my_reserves[SMALL] - opp_reserves[SMALL],
                 my_vulnerable_threes - opp_vulnerable_threes,
                 my_vulnerable_twos - opp_vulnerable_twos,
             ]
         )
-
-        # compute eval score
         return np.dot(features, self.eval_weights)
