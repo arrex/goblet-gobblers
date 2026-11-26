@@ -9,6 +9,7 @@ from typing import Optional, Tuple
 import numpy as np
 from numpy.typing import NDArray
 
+import constants
 import helpers
 from agents.agent import Agent
 from constants import BOARD_SIZE, EMPTY, LARGE, MEDIUM, OBSTACLE, SMALL, STEP_TIME_LIMIT, WIN_LENGTH
@@ -33,7 +34,8 @@ class BitBoardState:
     Thus, we need 2 bits to encode these 3 possible values. With 16 cells
     on the board, this gives us 16 * 2 = 32 bits per bitboard.
 
-    Reserves are stored separately in integers
+    Reserves are stored separately in integers. Player/opponent always refer
+    to the root player's perspective, even during the opponent's search turn.
     """
 
     # bitboards
@@ -51,6 +53,88 @@ class BitBoardState:
     opponent_small_reserve: int
     opponent_medium_reserve: int
     opponent_large_reserve: int
+
+    def top_view(self, player: bool) -> int:
+        """
+        Returns top view of bitboard state. Similar to helpers.top_view().
+        """
+
+        small, medium, large = self.visible_layers(player)
+        return small | medium | large
+
+    def visible_layers(self, player: bool) -> tuple[int, int, int]:
+        """
+        Returns visible (small, medium, large) masks for the selected player.
+        """
+
+        large = self.player_large | self.opponent_large
+        medium = self.player_medium | self.opponent_medium
+
+        if player:
+            small_layer, medium_layer, large_layer = self.player_small, self.player_medium, self.player_large
+        else:
+            small_layer, medium_layer, large_layer = (
+                self.opponent_small, self.opponent_medium, self.opponent_large
+            )
+
+        return (
+            # small goblets only visible if not larger (large or med) goblets covering it
+            small_layer & BitBoardSerde.GOBLET_MASK & ~(large | medium),
+            # med goblets only visible if no larger (large) goblets covering it
+            medium_layer & BitBoardSerde.GOBLET_MASK & ~large,
+            # large goblets always visible
+            large_layer & BitBoardSerde.GOBLET_MASK,
+        )
+
+    def do_move(self, move: Move, player_turn: bool) -> "BitBoardState":
+        """
+        Return bitboard state after performing a game move. Prevents seralization at each search
+        step. We just carry bitboards throughout entire search.
+        """
+
+        layers = [
+            self.player_small,
+            self.player_medium,
+            self.player_large,
+            self.opponent_small,
+            self.opponent_medium,
+            self.opponent_large,
+        ]
+        reserves = [
+            self.player_small_reserve,
+            self.player_medium_reserve,
+            self.player_large_reserve,
+            self.opponent_small_reserve,
+            self.opponent_medium_reserve,
+            self.opponent_large_reserve,
+        ]
+
+        match (player_turn, move.size):
+            case (True, constants.SMALL):
+                field = 0
+            case (True, constants.MEDIUM):
+                field = 1
+            case (True, constants.LARGE):
+                field = 2
+            case (False, constants.SMALL):
+                field = 3
+            case (False, constants.MEDIUM):
+                field = 4
+            case (False, constants.LARGE):
+                field = 5
+            case _:
+                raise ValueError(f"Invalid piece size: {move.size}")
+
+        if move.src is None:
+            reserves[field] -= 1
+        else:
+            row, col = move.src
+            layers[field] &= ~(0b01 << (2 * (row * BOARD_SIZE + col)))
+
+        row, col = move.dest
+        layers[field] |= 0b01 << (2 * (row * BOARD_SIZE + col))
+
+        return BitBoardState(*layers, *reserves)
 
 
 class BitBoardSerde:
@@ -267,30 +351,31 @@ class StudentAgent(Agent):
         row, col = move.dest
         board[row, col, move.size] = player
 
-    def check_winner(self, board: NDArray[np.int8], last_mover: int, opponent: int) -> int:
+    def check_winner(
+        self, state: BitBoardState, player: int, opponent: int, player_moved: bool
+    ) -> int:
         """
-        Check visible-piece masks, giving an uncovered opponent win priority.
+        Check top view bitboards, giving an uncovered opponent win priority.
         """
 
-        mover_top_view = opponent_top_view = 0
+        player_top_view = state.top_view(True)
+        opponent_top_view = state.top_view(False)
 
-        # TODO: embed bitboard serialization into search so we can use native encoded state
-        for cell, slots in enumerate(board.reshape(BOARD_SIZE * BOARD_SIZE, 3).tolist()):
-            # the largest occupied slot owns the cell -> covered pieces don't count
-            owner = slots[LARGE] or slots[MEDIUM] or slots[SMALL]
-
-            if owner == last_mover:
-                mover_top_view |= 0b01 << (2 * cell)
-            elif owner == opponent:
-                opponent_top_view |= 0b01 << (2 * cell)
+        # game state explicitly encodes ownership, but the current "player" swaps between
+        # player and opponent, so this helps determine who the protagonist i.e. the mover
+        # currently is
+        my_top_view = player_top_view if player_moved else opponent_top_view
+        opp_top_view = opponent_top_view if player_moved else player_top_view
+        last_mover = player if player_moved else opponent
+        other_player = opponent if player_moved else player
 
         # check all opp lines first even if the mover also completed a line bc
         # uncovering opp line leads to loss
         for line in BitBoardSerde.WINNING_LINES:
-            if opponent_top_view & line == line:
-                return opponent
+            if opp_top_view & line == line:
+                return other_player
         for line in BitBoardSerde.WINNING_LINES:
-            if mover_top_view & line == line:
+            if my_top_view & line == line:
                 return last_mover
 
         return 0
@@ -314,10 +399,12 @@ class StudentAgent(Agent):
         # killer moves heuristic is scoped to each search ply
         self.killer_moves.clear()
 
+        bitboard_state = BitBoardSerde.serialize(board, reserves, player, opponent)
+
         if self.fixed_depth is not None:
             self.deadline = inf  # no timeout; harness uses soft_limit=inf for these runs
             move, _ = self.minimax(
-                board, reserves, player, opponent, True, 0, self.fixed_depth, -inf, inf
+                board, reserves, player, opponent, True, 0, self.fixed_depth, -inf, inf, bitboard_state
             )
             return move if move is not None else self._fallback(board, reserves, player)
 
@@ -326,7 +413,7 @@ class StudentAgent(Agent):
         while time.perf_counter() < self.deadline:
             try:
                 candidate, score = self.minimax(
-                    board, reserves, player, opponent, True, 0, depth_limit, -inf, inf
+                    board, reserves, player, opponent, True, 0, depth_limit, -inf, inf, bitboard_state
                 )
             except TimeoutError:
                 break
@@ -370,6 +457,7 @@ class StudentAgent(Agent):
         max_depth: int,
         alpha: float,
         beta: float,
+        state: BitBoardState,
     ) -> Tuple[Optional[Move], float]:
         # ran out of time
         if time.perf_counter() >= self.deadline:
@@ -409,7 +497,7 @@ class StudentAgent(Agent):
 
         # reached max depth
         if curr_depth == max_depth:
-            score = self.eval(board, reserves, player, opponent)
+            score = self.eval(state)
 
             # bound is exact bc score is true minimax score
             entry = TTEntry(None, score, Bound.EXACT)
@@ -455,9 +543,10 @@ class StudentAgent(Agent):
             # apply move to get new state
             new_board, new_reserves = helpers.copy_state(board, reserves)
             self.do_move(new_board, new_reserves, curr, move)
+            new_bitboard_state = state.do_move(move, player_turn=max_turn)
 
             # check for win condition
-            winner = self.check_winner(new_board, curr, opponent if max_turn else player)
+            winner = self.check_winner(new_bitboard_state, player, opponent, player_moved=max_turn)
 
             # add 1 to curr depth to account for move we just played
             remaining_depth = max_depth - (curr_depth + 1)
@@ -488,6 +577,7 @@ class StudentAgent(Agent):
                     max_depth,
                     search_alpha,
                     search_beta,
+                    new_bitboard_state,
                 )
 
                 # an improvement inside the full window needs an exact search
@@ -502,6 +592,7 @@ class StudentAgent(Agent):
                         max_depth,
                         alpha,
                         beta,
+                        new_bitboard_state,
                     )
 
             # compare to best seen so far
@@ -588,35 +679,15 @@ class StudentAgent(Agent):
 
         return counter[1], counter[2], counter[3], vulnerable_twos, vulnerable_threes, control
 
-    def eval(
-        self, board: NDArray[np.int8], reserves: NDArray[np.int8], player: int, opponent: int
-    ) -> float:
+    def eval(self, state: BitBoardState) -> float:
         self.eval_cnt += 1
-
-        state = BitBoardSerde.serialize(board, reserves, player, opponent)
 
         if not self.board_scanned:
             self.scan_board(state)
             self.board_scanned = True
 
-        # bitboard holding large goblets for both players
-        large = (state.player_large | state.opponent_large) & BitBoardSerde.GOBLET_MASK
-        # bitboard holding med goblets for both players
-        medium = (state.player_medium | state.opponent_medium) & BitBoardSerde.GOBLET_MASK
-
-        my_small, my_medium, my_large = (
-            # small visible if nothing larger (large or med) covers it
-            state.player_small & BitBoardSerde.GOBLET_MASK & ~(large | medium),
-            # medium visible if nothing larger (large) covers it
-            state.player_medium & BitBoardSerde.GOBLET_MASK & ~large,
-            # nothing can cover large
-            state.player_large & BitBoardSerde.GOBLET_MASK,
-        )
-        opp_small, opp_medium, opp_large = (
-            state.opponent_small & BitBoardSerde.GOBLET_MASK & ~(large | medium),
-            state.opponent_medium & BitBoardSerde.GOBLET_MASK & ~large,
-            state.opponent_large & BitBoardSerde.GOBLET_MASK,
-        )
+        my_small, my_medium, my_large = state.visible_layers(True)
+        opp_small, opp_medium, opp_large = state.visible_layers(False)
 
         my_reserves = (
             state.player_small_reserve,
