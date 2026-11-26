@@ -34,57 +34,132 @@ class BitBoardState:
     Thus, we need 2 bits to encode these 3 possible values. With 16 cells
     on the board, this gives us 16 * 2 = 32 bits per bitboard.
 
-    Reserves are stored separately in integers. Player/opponent always refer
+    Reserves are stored separately in integers. my_/opp_ always refer
     to the root player's perspective, even during the opponent's search turn.
     """
 
     # bitboards
-    player_small: int
-    player_medium: int
-    player_large: int
-    opponent_small: int
-    opponent_medium: int
-    opponent_large: int
+    my_small: int
+    my_medium: int
+    my_large: int
+    opp_small: int
+    opp_medium: int
+    opp_large: int
 
     # reserves
-    player_small_reserve: int
-    player_medium_reserve: int
-    player_large_reserve: int
-    opponent_small_reserve: int
-    opponent_medium_reserve: int
-    opponent_large_reserve: int
+    my_small_reserve: int
+    my_medium_reserve: int
+    my_large_reserve: int
+    opp_small_reserve: int
+    opp_medium_reserve: int
+    opp_large_reserve: int
 
     def top_view(self, player: bool) -> int:
         """
         Returns top view of bitboard state. Similar to helpers.top_view().
         """
 
-        small, medium, large = self.visible_layers(player)
-        return small | medium | large
+        my_small, my_medium, my_large = self.visible_layers(player)
+        return my_small | my_medium | my_large
 
     def visible_layers(self, player: bool) -> tuple[int, int, int]:
         """
         Returns visible (small, medium, large) masks for the selected player.
         """
 
-        large = self.player_large | self.opponent_large
-        medium = self.player_medium | self.opponent_medium
+        all_large = self.my_large | self.opp_large
+        all_medium = self.my_medium | self.opp_medium
 
         if player:
-            small_layer, medium_layer, large_layer = self.player_small, self.player_medium, self.player_large
+            my_small_layer, my_medium_layer, my_large_layer = self.my_small, self.my_medium, self.my_large
         else:
-            small_layer, medium_layer, large_layer = (
-                self.opponent_small, self.opponent_medium, self.opponent_large
+            my_small_layer, my_medium_layer, my_large_layer = (
+                self.opp_small, self.opp_medium, self.opp_large
             )
 
         return (
             # small goblets only visible if not larger (large or med) goblets covering it
-            small_layer & BitBoardSerde.GOBLET_MASK & ~(large | medium),
+            my_small_layer & BitBoardSerde.GOBLET_MASK & ~(all_large | all_medium),
             # med goblets only visible if no larger (large) goblets covering it
-            medium_layer & BitBoardSerde.GOBLET_MASK & ~large,
+            my_medium_layer & BitBoardSerde.GOBLET_MASK & ~all_large,
             # large goblets always visible
-            large_layer & BitBoardSerde.GOBLET_MASK,
+            my_large_layer & BitBoardSerde.GOBLET_MASK,
         )
+
+    def get_valid_moves(self, player: bool, allow_moves: Optional[bool] = None) -> list[Move]:
+        """
+        Mirror helpers.get_valid_moves() but for bitboard state. I hope this implementation is
+        accurate...
+        """
+
+        if allow_moves is None:
+            allow_moves = constants.ALLOW_MOVES
+
+        obstacles = (self.my_small >> 1) & BitBoardSerde.GOBLET_MASK
+        available_cells = BitBoardSerde.GOBLET_MASK & ~obstacles
+        all_small = (self.my_small | self.opp_small) & BitBoardSerde.GOBLET_MASK
+        all_medium = (self.my_medium | self.opp_medium) & BitBoardSerde.GOBLET_MASK
+        all_large = (self.my_large | self.opp_large) & BitBoardSerde.GOBLET_MASK
+
+        destinations: list[list[tuple[int, int]]] = []
+        for dest_mask in [
+            # dest must have no goblet of the moving size or larger
+            available_cells & ~(all_small | all_medium | all_large),
+            available_cells & ~(all_medium | all_large),
+            available_cells & ~all_large,
+        ]:
+            cells = []
+            while dest_mask:
+                # find LSB -> leads us to first destination cell when scanning LSB to MSB
+                # same trick used in fenwick trees :)
+                cell_bit = dest_mask & -dest_mask
+                # div by 2 bc 2-bit segments
+                cell = (cell_bit.bit_length() - 1) // 2
+                cells.append(BitBoardSerde.CELLS[cell])
+                # remove destination from mask
+                dest_mask ^= cell_bit
+            destinations.append(cells)
+
+        if player:
+            my_reserves = (
+                self.my_small_reserve, self.my_medium_reserve, self.my_large_reserve
+            )
+        else:
+            my_reserves = (
+                self.opp_small_reserve, self.opp_medium_reserve, self.opp_large_reserve
+            )
+
+        moves: list[Move] = []
+        for size in (SMALL, MEDIUM, LARGE):
+            if my_reserves[size] <= 0:
+                continue
+
+            for dest in destinations[size]:
+                moves.append(Move._unchecked(None, dest, size))
+
+        if not allow_moves:
+            return moves
+
+        my_small, my_medium, my_large = self.visible_layers(player)
+        sources = my_small | my_medium | my_large
+        while sources:
+            source_bit = sources & -sources
+            cell = (source_bit.bit_length() - 1) // 2
+            src = BitBoardSerde.CELLS[cell]
+
+            if my_large & source_bit:
+                size = LARGE
+            elif my_medium & source_bit:
+                size = MEDIUM
+            else:
+                size = SMALL
+
+            # the source is already excluded: its top piece is not smaller than itself.
+            for dest in destinations[size]:
+                moves.append(Move._unchecked(src, dest, size))
+            sources ^= source_bit
+
+        return moves
 
     def do_move(self, move: Move, player_turn: bool) -> "BitBoardState":
         """
@@ -93,20 +168,20 @@ class BitBoardState:
         """
 
         layers = [
-            self.player_small,
-            self.player_medium,
-            self.player_large,
-            self.opponent_small,
-            self.opponent_medium,
-            self.opponent_large,
+            self.my_small,
+            self.my_medium,
+            self.my_large,
+            self.opp_small,
+            self.opp_medium,
+            self.opp_large,
         ]
         reserves = [
-            self.player_small_reserve,
-            self.player_medium_reserve,
-            self.player_large_reserve,
-            self.opponent_small_reserve,
-            self.opponent_medium_reserve,
-            self.opponent_large_reserve,
+            self.my_small_reserve,
+            self.my_medium_reserve,
+            self.my_large_reserve,
+            self.opp_small_reserve,
+            self.opp_medium_reserve,
+            self.opp_large_reserve,
         ]
 
         match (player_turn, move.size):
@@ -152,6 +227,7 @@ class BitBoardSerde:
         sum(0b01 << (2 * (row * BOARD_SIZE + col)) for row, col in line)
         for line in helpers.LINES[WIN_LENGTH]
     ]
+    CELLS = [(row, col) for row in range(BOARD_SIZE) for col in range(BOARD_SIZE)]
 
     @staticmethod
     def serialize(
@@ -179,18 +255,18 @@ class BitBoardSerde:
                     layers[3 + size] |= BitBoardSerde.GOBLET << shift
 
         return BitBoardState(
-            player_small=layers[0],
-            player_medium=layers[1],
-            player_large=layers[2],
-            opponent_small=layers[3],
-            opponent_medium=layers[4],
-            opponent_large=layers[5],
-            player_small_reserve=int(reserves[player, SMALL]),
-            player_medium_reserve=int(reserves[player, MEDIUM]),
-            player_large_reserve=int(reserves[player, LARGE]),
-            opponent_small_reserve=int(reserves[opponent, SMALL]),
-            opponent_medium_reserve=int(reserves[opponent, MEDIUM]),
-            opponent_large_reserve=int(reserves[opponent, LARGE]),
+            my_small=layers[0],
+            my_medium=layers[1],
+            my_large=layers[2],
+            opp_small=layers[3],
+            opp_medium=layers[4],
+            opp_large=layers[5],
+            my_small_reserve=int(reserves[player, SMALL]),
+            my_medium_reserve=int(reserves[player, MEDIUM]),
+            my_large_reserve=int(reserves[player, LARGE]),
+            opp_small_reserve=int(reserves[opponent, SMALL]),
+            opp_medium_reserve=int(reserves[opponent, MEDIUM]),
+            opp_large_reserve=int(reserves[opponent, LARGE]),
         )
 
 
@@ -287,7 +363,7 @@ class StudentAgent(Agent):
         # and goblet low bit into prev cell's high bit pos
         #
         # then, can use goblet mask (on low bits) to find obstacle
-        obstacles = (state.player_small >> 1) & BitBoardSerde.GOBLET_MASK
+        obstacles = (state.my_small >> 1) & BitBoardSerde.GOBLET_MASK
 
         self.valid_lines = []
         # winning lines = all possible lines
@@ -358,24 +434,24 @@ class StudentAgent(Agent):
         Check top view bitboards, giving an uncovered opponent win priority.
         """
 
-        player_top_view = state.top_view(True)
-        opponent_top_view = state.top_view(False)
+        my_top_view = state.top_view(True)
+        opp_top_view = state.top_view(False)
 
         # game state explicitly encodes ownership, but the current "player" swaps between
         # player and opponent, so this helps determine who the protagonist i.e. the mover
         # currently is
-        my_top_view = player_top_view if player_moved else opponent_top_view
-        opp_top_view = opponent_top_view if player_moved else player_top_view
+        mover_top_view = my_top_view if player_moved else opp_top_view
+        other_top_view = opp_top_view if player_moved else my_top_view
         last_mover = player if player_moved else opponent
         other_player = opponent if player_moved else player
 
         # check all opp lines first even if the mover also completed a line bc
         # uncovering opp line leads to loss
         for line in BitBoardSerde.WINNING_LINES:
-            if opp_top_view & line == line:
+            if other_top_view & line == line:
                 return other_player
         for line in BitBoardSerde.WINNING_LINES:
-            if my_top_view & line == line:
+            if mover_top_view & line == line:
                 return last_mover
 
         return 0
@@ -509,7 +585,7 @@ class StudentAgent(Agent):
         curr = player if max_turn else opponent
 
         # get legal moves
-        moves = helpers.get_valid_moves(board, reserves, curr, True)
+        moves = state.get_valid_moves(player=max_turn, allow_moves=True)
         if not moves:
             return None, -inf
 
@@ -634,7 +710,7 @@ class StudentAgent(Agent):
         return best_move, best_score
 
     def count_lines(
-        self, player_top_view: int, player_vulnerable_top_view: int, opponent_large: int
+        self, my_top_view: int, my_vulnerable_top_view: int, opp_large: int
     ) -> tuple[int, int, int, int, int, int]:
         """
         Count line features and control from visible-piece masks.
@@ -655,7 +731,7 @@ class StudentAgent(Agent):
 
         for line in self.valid_lines:
             # goblet = 01 -> count 1 bits
-            cnt = (player_top_view & line).bit_count()
+            cnt = (my_top_view & line).bit_count()
 
             # control includes every valid line, even yone blocked by an enemy large
             # piece on 3 valid lines contributes 3 times
@@ -664,13 +740,13 @@ class StudentAgent(Agent):
             control += cnt
 
             # cannot win w opponent large blocking line
-            if opponent_large & line:
+            if opp_large & line:
                 continue
 
             counter[cnt] += 1
 
             # check if there is at least one vulnerable piece in curr line
-            vulnerable_cnt = (player_vulnerable_top_view & line).bit_count()
+            vulnerable_cnt = (my_vulnerable_top_view & line).bit_count()
             if vulnerable_cnt > 0:
                 if cnt == 2:
                     vulnerable_twos += 1
@@ -690,14 +766,14 @@ class StudentAgent(Agent):
         opp_small, opp_medium, opp_large = state.visible_layers(False)
 
         my_reserves = (
-            state.player_small_reserve,
-            state.player_medium_reserve,
-            state.player_large_reserve,
+            state.my_small_reserve,
+            state.my_medium_reserve,
+            state.my_large_reserve,
         )
         opp_reserves = (
-            state.opponent_small_reserve,
-            state.opponent_medium_reserve,
-            state.opponent_large_reserve,
+            state.opp_small_reserve,
+            state.opp_medium_reserve,
+            state.opp_large_reserve,
         )
 
         # vulnerable pieces on board considers only larger pieces in adversary's reserve
@@ -715,16 +791,16 @@ class StudentAgent(Agent):
 
         my_ones, my_twos, my_threes, my_vulnerable_twos, my_vulnerable_threes, my_control = (
             self.count_lines(
-                player_top_view=my_small | my_medium | my_large,
-                player_vulnerable_top_view=my_vulnerable,
-                opponent_large=opp_large,
+                my_top_view=my_small | my_medium | my_large,
+                my_vulnerable_top_view=my_vulnerable,
+                opp_large=opp_large,
             )
         )
         opp_ones, opp_twos, opp_threes, opp_vulnerable_twos, opp_vulnerable_threes, opp_control = (
             self.count_lines(
-                player_top_view=opp_small | opp_medium | opp_large,
-                player_vulnerable_top_view=opp_vulnerable,
-                opponent_large=my_large,
+                my_top_view=opp_small | opp_medium | opp_large,
+                my_vulnerable_top_view=opp_vulnerable,
+                opp_large=my_large,
             )
         )
 
