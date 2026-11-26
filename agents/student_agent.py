@@ -11,7 +11,7 @@ from numpy.typing import NDArray
 
 import helpers
 from agents.agent import Agent
-from constants import BOARD_SIZE, LARGE, MEDIUM, OBSTACLE, SMALL, STEP_TIME_LIMIT, WIN_LENGTH
+from constants import BOARD_SIZE, EMPTY, LARGE, MEDIUM, OBSTACLE, SMALL, STEP_TIME_LIMIT, WIN_LENGTH
 from helpers import Move
 from store import register_agent
 
@@ -246,6 +246,23 @@ class StudentAgent(Agent):
         moves = helpers.get_valid_moves(board, reserves, player, True)
         return moves[0]
 
+    def do_move(
+        self, board: NDArray[np.int8], reserves: NDArray[np.int8], player: int, move: Move
+    ) -> None:
+        """
+        Mutate state using move that we know is legal. Same impl as helpers.execute_move()
+        but without all the validation checks.
+        """
+
+        if move.src is None:
+            reserves[player, move.size] -= 1
+        else:
+            row, col = move.src
+            board[row, col, move.size] = EMPTY
+
+        row, col = move.dest
+        board[row, col, move.size] = player
+
     def step(
         self,
         board: NDArray[np.int8],
@@ -405,7 +422,7 @@ class StudentAgent(Agent):
 
             # apply move to get new state
             new_board, new_reserves = helpers.copy_state(board, reserves)
-            helpers.execute_move(new_board, new_reserves, curr, move, True)
+            self.do_move(new_board, new_reserves, curr, move)
 
             # check for win condition
             winner = helpers.check_winner(new_board, curr)
