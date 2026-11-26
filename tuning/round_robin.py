@@ -155,6 +155,10 @@ def main():
     except KeyboardInterrupt:
         pool.terminate()
         emit("\ninterrupted: standings below cover the matches that finished")
+    except BaseException:
+        pool.terminate()
+        txt.close()
+        raise
     else:
         pool.close()
     finally:
