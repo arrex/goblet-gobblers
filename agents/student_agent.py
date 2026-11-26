@@ -63,6 +63,11 @@ class BitBoardSerde:
     BLOCKED = 0b10
     # mask to find cells with goblets -> 0b01010101... (repeat 01 for each cell on board)
     GOBLET_MASK = sum(0b01 << (2 * cell) for cell in range(BOARD_SIZE * BOARD_SIZE))
+    # store bit masks for all possible winning lines
+    WINNING_LINES = [
+        sum(0b01 << (2 * (row * BOARD_SIZE + col)) for row, col in line)
+        for line in helpers.LINES[WIN_LENGTH]
+    ]
 
     @staticmethod
     def serialize(
@@ -201,10 +206,9 @@ class StudentAgent(Agent):
         obstacles = (state.player_small >> 1) & BitBoardSerde.GOBLET_MASK
 
         self.valid_lines = []
-        for line in helpers.LINES[WIN_LENGTH]:
-            # generate mask for line -> composed of '01' 2-bit segments
-            mask = sum(1 << (2 * (r * BOARD_SIZE + c)) for r, c in line)
-
+        # winning lines = all possible lines
+        # valid lines = lines excluding obstacle
+        for mask in BitBoardSerde.WINNING_LINES:
             if not mask & obstacles:
                 self.valid_lines.append(mask)
 
@@ -262,6 +266,34 @@ class StudentAgent(Agent):
 
         row, col = move.dest
         board[row, col, move.size] = player
+
+    def check_winner(self, board: NDArray[np.int8], last_mover: int, opponent: int) -> int:
+        """
+        Check visible-piece masks, giving an uncovered opponent win priority.
+        """
+
+        mover_top_view = opponent_top_view = 0
+
+        # TODO: embed bitboard serialization into search so we can use native encoded state
+        for cell, slots in enumerate(board.reshape(BOARD_SIZE * BOARD_SIZE, 3).tolist()):
+            # the largest occupied slot owns the cell -> covered pieces don't count
+            owner = slots[LARGE] or slots[MEDIUM] or slots[SMALL]
+
+            if owner == last_mover:
+                mover_top_view |= 0b01 << (2 * cell)
+            elif owner == opponent:
+                opponent_top_view |= 0b01 << (2 * cell)
+
+        # check all opp lines first even if the mover also completed a line bc
+        # uncovering opp line leads to loss
+        for line in BitBoardSerde.WINNING_LINES:
+            if opponent_top_view & line == line:
+                return opponent
+        for line in BitBoardSerde.WINNING_LINES:
+            if mover_top_view & line == line:
+                return last_mover
+
+        return 0
 
     def step(
         self,
@@ -425,7 +457,7 @@ class StudentAgent(Agent):
             self.do_move(new_board, new_reserves, curr, move)
 
             # check for win condition
-            winner = helpers.check_winner(new_board, curr)
+            winner = self.check_winner(new_board, curr, opponent if max_turn else player)
 
             # add 1 to curr depth to account for move we just played
             remaining_depth = max_depth - (curr_depth + 1)
