@@ -2,6 +2,7 @@
 
 Every pair plays once, on the same seeds, in seat-swapped pairs (games per match = 2 * seeds).
 Prints a standings table ranked by score, a head-to-head matrix, and saves everything to results/.
+With --backtest, only your current agent plays, against random, greedy, and every agent in backtest/.
 Game logs are saved by default under <output prefix>_games/, with one folder per matchup.
 Each seed file contains both seat assignments; filenames show the first listed agent's outcomes.
 Use --no_game_logs to disable logging or --game_logs DIR to choose the destination.
@@ -12,6 +13,7 @@ Run from the project root. Examples:
     python tuning/round_robin.py --seeds 12 --workers 7                 # quick pass
     python tuning/round_robin.py --seeds 24 --workers 7                 # real run
     python tuning/round_robin.py --dir backtest --no_me                 # backtest agents only
+    python tuning/round_robin.py --backtest --seeds 12                 # current agent vs baselines and backtest/
     python tuning/round_robin.py --agents agents/student_agent.py backtest/v1.py backtest/v2.py
     python tuning/round_robin.py --agents agents/student_agent.py@fixed_depth=3 backtest/v1.py --unlimited_time
 
@@ -65,6 +67,8 @@ def main():
     p.add_argument("--dir", default="backtest", help="folder with the previous agents (*.py)")
     p.add_argument("--me", default="agents/student_agent.py", help="your current agent")
     p.add_argument("--no_me", action="store_true", help="leave out your current agent")
+    p.add_argument("--backtest", action="store_true",
+                   help="only play --me against random, greedy, and the agents in --dir")
     p.add_argument("--agents", nargs="+", default=None,
                    help="explicit list of agents (replaces --dir and --me); path[@key=val,...]")
     p.add_argument("--seeds", type=int, default=24, help="setups per match; games per match = 2 * seeds")
@@ -72,7 +76,7 @@ def main():
     p.add_argument("--workers", type=int, default=4)
     p.add_argument("--win_length", type=int, choices=[3, 4], default=4)
     p.add_argument("--unlimited_time", action="store_true", help="no soft time limit (fixed-depth agents)")
-    p.add_argument("--out", default=None, help="output prefix (default results/roundrobin_<timestamp>)")
+    p.add_argument("--out", default=None, help="output prefix (default results/<mode>_<timestamp>)")
     logs = p.add_mutually_exclusive_group()
     logs.add_argument("--game_logs", metavar="DIR",
                       help="game log root (default <output prefix>_games)")
@@ -80,11 +84,16 @@ def main():
     p.add_argument("--strict", action="store_true", help="run agents in tournament subprocesses")
     args = p.parse_args()
 
+    if args.backtest and (args.no_me or args.agents):
+        p.error("--backtest cannot be combined with --no_me or --agents")
+
     if args.agents:
         entries = args.agents
     else:
         entries = sorted(f for f in glob.glob(os.path.join(args.dir, "*.py"))
                          if not os.path.basename(f).startswith("_"))
+        if args.backtest:
+            entries = ["agents/random_agent.py", "agents/greedy_agent.py"] + entries
         if not args.no_me:
             entries = [args.me] + [e for e in entries if os.path.abspath(e) != os.path.abspath(args.me)]
     for e in entries:
@@ -102,10 +111,12 @@ def main():
     rules = {"allow_moves": True, "win_length": args.win_length}
     seeds = setup_seeds(args.start)[: args.seeds]
     soft = math.inf if args.unlimited_time else 2.0
-    pairs = list(itertools.combinations(range(len(specs)), 2))
+    pairs = ([(0, j) for j in range(1, len(specs))] if args.backtest
+             else list(itertools.combinations(range(len(specs)), 2)))
 
     stamp = time.strftime("%Y%m%d_%H%M%S")
-    prefix = args.out or f"results/roundrobin_{stamp}"
+    mode = "backtest" if args.backtest else "roundrobin"
+    prefix = args.out or f"results/{mode}_{stamp}"
     log_root = None if args.no_game_logs else (args.game_logs or prefix + "_games")
     os.makedirs(os.path.dirname(prefix) or ".", exist_ok=True)
     txt = open(prefix + ".txt", "w", encoding="utf-8")
@@ -115,7 +126,7 @@ def main():
         txt.write(line + "\n")
         txt.flush()
 
-    emit(f"round robin | {len(specs)} agents | {len(pairs)} matches | {2 * len(seeds)} games each | "
+    emit(f"{'backtest' if args.backtest else 'round robin'} | {len(specs)} agents | {len(pairs)} matches | {2 * len(seeds)} games each | "
          f"rules {rules} | workers {args.workers} | soft_limit {soft} | strict {args.strict}")
     for i, s in enumerate(specs, 1):
         emit(f"  {i:2d}. {s.label}   ({s.file})")
