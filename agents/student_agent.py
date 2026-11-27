@@ -368,7 +368,7 @@ class StudentAgent(Agent):
         self.move_hints: OrderedDict[bytes, Move] = (
             OrderedDict()
         )  # move hint cache to search moves w/ fifo eviction
-        self.killer_moves: dict[int, Move] = {}  # one cutoff move per search ply
+        self.killer_moves: dict[int, list[Move]] = {} # key = curr depth, val = 4 killer moves
 
         # telemetry
         self.eval_cnt = 0
@@ -598,12 +598,11 @@ class StudentAgent(Agent):
         if not moves:
             return None, -inf
 
-        # search killer move first bc a move that caused
-        # cutoff somewhere else may cause cutoff here too
-        killer = self.killer_moves.get(curr_depth)
-        if killer is not None and killer in moves:
-            moves.remove(killer)
-            moves.insert(0, killer)
+        # insert oldest first -> LIFO (most recent killer ends up at the front)
+        for killer in reversed(self.killer_moves.get(curr_depth, [])):
+            if killer in moves:
+                moves.remove(killer)
+                moves.insert(0, killer)
 
         # lookup in hint cache, override w tt entry if exists
         self.hint_stats.lookups += 1
@@ -689,8 +688,17 @@ class StudentAgent(Agent):
                 beta = min(best_score, beta)
 
             if alpha >= beta:
-                # store killer move for later search in ply
-                self.killer_moves[curr_depth] = move
+                if curr_depth not in self.killer_moves:
+                    self.killer_moves[curr_depth] = []
+                killers = self.killer_moves[curr_depth]
+
+                # add killer move or move to front if already exists
+                if move in killers:
+                    killers.remove(move)
+                killers.insert(0, move)
+
+                del killers[4:] # trim list to cap at 4 kiler moves
+
                 break
 
         # classify result bound type using original ab search window
