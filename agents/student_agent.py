@@ -360,7 +360,7 @@ class StudentAgent(Agent):
             )
         ]
 
-        self.TT_CACHE_CAP = 655_360
+        self.TT_CACHE_CAP = 262_144
 
         # transposition table i.e. state cache
         self.tt: OrderedDict[bytes, TTEntry] = OrderedDict()
