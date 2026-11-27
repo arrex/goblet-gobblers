@@ -50,9 +50,13 @@ def benchmark_eval(cls, positions):
         agent = cls()  # A fresh agent keeps obstacle-dependent caches isolated.
         evaluate = agent.eval
 
-        # Both public eval call shapes exist in this project.
+        # Prepare each agent's input format outside the measured section.
         args = (board.copy(), reserves.copy(), player, 3 - player)
-        if len(inspect.signature(evaluate).parameters) == 3:
+        parameter_count = len(inspect.signature(evaluate).parameters)
+        if parameter_count == 1:
+            serde = sys.modules[cls.__module__].BitBoardSerde
+            args = (serde.serialize(*args),)
+        elif parameter_count == 3:
             args = (args[0], player, 3 - player)
         evaluate(*args)  # Warmup and construction are outside the measured section.
 
