@@ -2,6 +2,7 @@
 
 import unittest
 from dataclasses import fields, replace
+from math import inf
 from unittest.mock import patch
 
 import helpers
@@ -34,6 +35,51 @@ class BitboardSearchTests(unittest.TestCase):
         deep = self.agent.get_cache_keys(self.state, 1, True, 3)
         self.assertNotEqual(shallow[0], deep[0])
         self.assertEqual(shallow[1], deep[1])
+
+    def test_hint_then_four_killers_are_searched_without_duplicates(self):
+        legal = self.state.get_valid_moves(True, True)
+        for hint in (legal[-5], legal[-1]):
+            with self.subTest(hint=hint):
+                agent = StudentAgent()
+                agent.deadline = inf
+                agent.killer_moves[0] = [legal[-1], legal[-2], legal[-3], legal[-4]]
+                _, hint_key = agent.get_cache_keys(self.state, 1, True, 1)
+                agent.move_hints[hint_key] = hint
+                searched = []
+                do_move = type(self.state).do_move
+
+                def track_move(state, move, player_turn):
+                    searched.append(move)
+                    return do_move(state, move, player_turn)
+
+                with (
+                    patch.object(type(self.state), "do_move", track_move),
+                    patch.object(agent, "eval", return_value=0),
+                    patch.object(agent, "check_winner", return_value=0),
+                ):
+                    agent.minimax(1, 2, True, 0, 1, -inf, inf, self.state)
+                preferred = list(dict.fromkeys([hint, legal[-1], legal[-2], legal[-3], legal[-4]]))
+                self.assertEqual(searched, preferred + [m for m in legal if m not in preferred])
+
+    def test_cutoffs_keep_four_recent_distinct_killers_and_ignore_illegal_ones(self):
+        legal = self.state.get_valid_moves(True, True)
+        _, _, obstacle, _ = helpers.new_game(4)
+        illegal = helpers.Move(None, obstacle, 2)
+        self.agent.deadline = inf
+        self.agent.killer_moves[0] = [illegal, legal[-1]]
+        # A low beta forces a cutoff on the first legal move, skipping the illegal killer.
+        with patch.object(self.agent, "eval", return_value=0):
+            self.agent.minimax(1, 2, True, 0, 1, -inf, -1, self.state)
+        self.assertEqual(self.agent.killer_moves[0], [legal[-1], illegal])
+
+        # A different first move pushes out the oldest; repeated cutoffs stay distinct.
+        for move in (legal[-2], legal[-3], legal[-4], legal[-5], legal[-5]):
+            self.agent.tt.clear()
+            _, hint_key = self.agent.get_cache_keys(self.state, 1, True, 1)
+            self.agent.move_hints[hint_key] = move
+            with patch.object(self.agent, "eval", return_value=0):
+                self.agent.minimax(1, 2, True, 0, 1, -inf, -1, self.state)
+        self.assertEqual(self.agent.killer_moves[0], [legal[-5], legal[-4], legal[-3], legal[-2]])
 
     def test_search_avoids_array_copies_and_array_keys(self):
         expected_board, expected_reserves = self.board.copy(), self.reserves.copy()
