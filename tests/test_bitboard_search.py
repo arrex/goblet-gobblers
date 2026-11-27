@@ -129,6 +129,81 @@ class BitboardSearchTests(unittest.TestCase):
                 self.agent.minimax(1, 2, True, 0, 1, -inf, -1, self.state)
         self.assertEqual(self.agent.killer_moves[0], [legal[-5], legal[-4], legal[-3], legal[-2]])
 
+    def test_history_orders_only_remaining_moves_with_stable_ties_for_both_sides(self):
+        for max_turn, depth_left in ((True, 1), (True, 2), (False, 1), (False, 2)):
+            with self.subTest(max_turn=max_turn, depth_left=depth_left):
+                agent = StudentAgent()
+                agent.deadline = inf
+                legal = self.state.get_valid_moves(max_turn, True)
+                hint, killer = legal[-3], legal[-4]
+                agent.killer_moves[0] = [killer]
+                agent.tt[agent.get_cache_key(self.state, 1, max_turn)] = TTEntry(
+                    hint, 3, 0, Bound.EXACT
+                )
+                agent.history[max_turn] = {
+                    (move.src, move.dest, move.size): 100 for move in legal[-2:]
+                }
+                other_move = legal[0]
+                agent.history[not max_turn] = {
+                    (other_move.src, other_move.dest, other_move.size): 200
+                }
+                searched = []
+                do_move = type(self.state).do_move
+
+                def track_move(state, move, player_turn):
+                    searched.append(move)
+                    return do_move(state, move, player_turn)
+
+                search = agent.minimax
+                with (
+                    patch.object(type(self.state), "do_move", track_move),
+                    patch.object(agent, "minimax", return_value=(None, 0)),
+                    patch.object(agent, "check_winner", return_value=0),
+                ):
+                    search(1, 2, max_turn, 0, depth_left, -inf, inf, self.state)
+                preferred = [hint, killer]
+                if depth_left > 1:
+                    preferred += [legal[-2], legal[-1]]
+                self.assertEqual(searched, preferred + [m for m in legal if m not in preferred])
+
+    def test_history_rewards_cutoffs_by_depth_for_both_sides_and_caps_scores(self):
+        for max_turn in (True, False):
+            for initial, expected in ((0, 9), (16_380, 16_384)):
+                with self.subTest(max_turn=max_turn, initial=initial):
+                    agent = StudentAgent()
+                    agent.deadline = inf
+                    first = self.state.get_valid_moves(max_turn, True)[0]
+                    key = (first.src, first.dest, first.size)
+                    if initial:
+                        agent.history[max_turn][key] = initial
+                    winner = 1 if max_turn else 2
+                    with patch.object(agent, "check_winner", return_value=winner):
+                        agent.minimax(1, 2, max_turn, 0, 3, -1, 1, self.state)
+                    self.assertEqual(agent.history[max_turn], {key: expected})
+                    self.assertEqual(agent.history[not max_turn], {})
+
+    def test_history_resets_each_turn_but_survives_deepening(self):
+        move = self.state.get_valid_moves(True, True)[0]
+
+        key = (move.src, move.dest, move.size)
+
+        def search(*args):
+            depth = args[4]
+            if depth == 1:
+                self.assertEqual(self.agent.history, {True: {}, False: {}})
+                self.agent.history[True][key] = 4
+                self.agent.history[False][key] = 9
+                return move, 0
+            self.assertEqual(self.agent.history, {True: {key: 4}, False: {key: 9}})
+            raise TimeoutError
+
+        with (
+            patch("agents.student_agent.time.perf_counter", return_value=0),
+            patch.object(self.agent, "minimax", side_effect=search),
+        ):
+            for _ in range(2):
+                self.assertEqual(self.agent.step(self.board, self.reserves, 1, 2), move)
+
     def test_search_avoids_array_copies_and_array_keys(self):
         expected_board, expected_reserves = self.board.copy(), self.reserves.copy()
         with (
