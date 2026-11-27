@@ -1,8 +1,0 @@
-run 20261124_173128 | me=agents/student_agent.py | seeds=4 (games per match: 8) | workers=7 | start=0
-------------------------------------------------------------------------------------------
-backtest/minimax_agent.py          A:agents/student_agent.py :  62.5% [30.6, 86.3]  W2 D6 L0  t_max 1.98s mean 1.968s  soft 0 illegal 0 exc 0 forfeits 0  (4 min)
-backtest/weighted_agent.py         A:agents/student_agent.py :  50.0% [21.5, 78.5]  W1 D6 L1  t_max 2.01s mean 1.975s  soft 1 illegal 0 exc 0 forfeits 0  (7 min)
-agents/random_agent.py             A:agents/student_agent.py : 100.0% [67.6, 100.0]  W8 D0 L0  t_max 1.98s mean 1.679s  soft 0 illegal 0 exc 0 forfeits 0  (0 min)
-------------------------------------------------------------------------------------------
-score = your agent's (W + 0.5*D) / games, with a 95% interval; ACCEPT a result only if the
-lower end of the interval is above 50%. total time: 11 min
