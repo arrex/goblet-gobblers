@@ -170,49 +170,73 @@ class BitBoardState:
         step. We just carry bitboards throughout entire search.
         """
 
-        layers = [
-            self.my_small,
-            self.my_medium,
-            self.my_large,
-            self.opp_small,
-            self.opp_medium,
-            self.opp_large,
-        ]
-        reserves = [
-            self.my_small_reserve,
-            self.my_medium_reserve,
-            self.my_large_reserve,
-            self.opp_small_reserve,
-            self.opp_medium_reserve,
-            self.opp_large_reserve,
-        ]
+        # extract previous state
+        my_small = self.my_small
+        my_medium = self.my_medium
+        my_large = self.my_large
+        opp_small = self.opp_small
+        opp_medium = self.opp_medium
+        opp_large = self.opp_large
+        my_small_reserve = self.my_small_reserve
+        my_medium_reserve = self.my_medium_reserve
+        my_large_reserve = self.my_large_reserve
+        opp_small_reserve = self.opp_small_reserve
+        opp_medium_reserve = self.opp_medium_reserve
+        opp_large_reserve = self.opp_large_reserve
 
-        match (player_turn, move.size):
-            case (True, constants.SMALL):
-                field = 0
-            case (True, constants.MEDIUM):
-                field = 1
-            case (True, constants.LARGE):
-                field = 2
-            case (False, constants.SMALL):
-                field = 3
-            case (False, constants.MEDIUM):
-                field = 4
-            case (False, constants.LARGE):
-                field = 5
-            case _:
-                raise ValueError(f"Invalid piece size: {move.size}")
+        # extract move data
+        from_reserve = move.src is None
+        source_mask = -1
 
-        if move.src is None:
-            reserves[field] -= 1
-        else:
+        if move.src is not None:
+            # if goblet moved from board, then flip 2-bit segment in mask to clear goblet
             row, col = move.src
-            layers[field] &= ~(0b01 << (2 * (row * BOARD_SIZE + col)))
+            source_mask = ~(0b01 << (2 * (row * BOARD_SIZE + col)))
 
         row, col = move.dest
-        layers[field] |= 0b01 << (2 * (row * BOARD_SIZE + col))
+        dest_bit = 0b01 << (2 * (row * BOARD_SIZE + col))
 
-        return BitBoardState(*layers, *reserves)
+        # update bitboard in proper layer
+        if player_turn:
+            if move.size == SMALL:
+                my_small = (my_small & source_mask) | dest_bit
+                my_small_reserve -= from_reserve
+            elif move.size == MEDIUM:
+                my_medium = (my_medium & source_mask) | dest_bit
+                my_medium_reserve -= from_reserve
+            elif move.size == LARGE:
+                my_large = (my_large & source_mask) | dest_bit
+                my_large_reserve -= from_reserve
+            else:
+                raise ValueError(f"Invalid piece size: {move.size}")
+        else:
+            if move.size == SMALL:
+                opp_small = (opp_small & source_mask) | dest_bit
+                opp_small_reserve -= from_reserve
+            elif move.size == MEDIUM:
+                opp_medium = (opp_medium & source_mask) | dest_bit
+                opp_medium_reserve -= from_reserve
+            elif move.size == LARGE:
+                opp_large = (opp_large & source_mask) | dest_bit
+                opp_large_reserve -= from_reserve
+            else:
+                raise ValueError(f"Invalid piece size: {move.size}")
+
+        # new immutable state with executed move
+        return BitBoardState(
+            my_small,
+            my_medium,
+            my_large,
+            opp_small,
+            opp_medium,
+            opp_large,
+            my_small_reserve,
+            my_medium_reserve,
+            my_large_reserve,
+            opp_small_reserve,
+            opp_medium_reserve,
+            opp_large_reserve,
+        )
 
 
 class BitBoardSerde:
