@@ -140,6 +140,53 @@ class BitboardSearchTests(unittest.TestCase):
         self.assertTrue((self.board == expected_board).all())
         self.assertTrue((self.reserves == expected_reserves).all())
 
+    def test_expiry_during_evaluation_skips_leaf_cache_write(self):
+        self.agent.deadline = 1
+        clock = [0]
+
+        def slow_eval(state):
+            clock[0] = 2
+            return 0
+
+        with (
+            patch("agents.student_agent.time.perf_counter", side_effect=lambda: clock[0]),
+            patch.object(self.agent, "eval", side_effect=slow_eval),
+            patch.object(self.agent, "store_tt_entry") as store,
+        ):
+            with self.assertRaises(TimeoutError):
+                self.agent.minimax(1, 2, True, 0, 0, -inf, inf, self.state)
+            store.assert_not_called()
+
+    def test_expiry_in_child_skips_parent_bookkeeping_and_cache_write(self):
+        self.agent.deadline = 1
+        clock = [0]
+        search = self.agent.minimax
+
+        def slow_child(*args):
+            clock[0] = 2
+            return None, 0
+
+        with (
+            patch("agents.student_agent.time.perf_counter", side_effect=lambda: clock[0]),
+            patch.object(self.agent, "minimax", side_effect=slow_child),
+            patch.object(self.agent, "check_winner", return_value=0),
+            patch.object(self.agent, "store_tt_entry") as store,
+        ):
+            with self.assertRaises(TimeoutError):
+                search(1, 2, True, 0, 1, -inf, -1, self.state)
+            store.assert_not_called()
+        self.assertEqual(self.agent.killer_moves, {})
+
+    def test_timeout_keeps_move_from_last_completed_depth(self):
+        move = self.state.get_valid_moves(True, True)[-1]
+        with (
+            patch("agents.student_agent.time.perf_counter", return_value=0),
+            patch.object(self.agent, "minimax", side_effect=[(move, 0), TimeoutError]) as search,
+        ):
+            actual = self.agent.step(self.board, self.reserves, 1, 2)
+        self.assertEqual(actual, move)
+        self.assertEqual([call.args[4] for call in search.call_args_list], [1, 2])
+
 
 if __name__ == "__main__":
     unittest.main()
