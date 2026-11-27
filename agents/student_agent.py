@@ -276,7 +276,7 @@ class Bound(Enum):
     UPPER = auto()
 
 
-@dataclass
+@dataclass(slots=True)
 class TTEntry:
     move: Optional[Move]
     score: float
@@ -338,8 +338,8 @@ class StudentAgent(Agent):
             dtype=float,
         )
 
-        self.TT_CACHE_CAP = 262_144  # 2^18 entries
-        self.MOVE_HINT_CACHE_CAP = 65_536  # 2^16 entries
+        self.TT_CACHE_CAP = 655_360
+        self.MOVE_HINT_CACHE_CAP = 131_072
 
         self.tt: OrderedDict[bytes, TTEntry] = OrderedDict()  # transposition table i.e. state cache
         self.move_hints: OrderedDict[bytes, Move] = (
