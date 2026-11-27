@@ -306,6 +306,7 @@ class Bound(Enum):
 @dataclass(slots=True)
 class TTEntry:
     move: Optional[Move]
+    depth: int
     score: float
     bound: Bound
 
@@ -314,6 +315,7 @@ class TTEntry:
 class CacheStats:
     lookups: int = 0
     hits: int = 0
+    depth_hits: int = 0
     returns: int = 0
     promotions: int = 0
     evictions: int = 0
@@ -362,18 +364,13 @@ class StudentAgent(Agent):
         ]
 
         self.TT_CACHE_CAP = 655_360
-        self.MOVE_HINT_CACHE_CAP = 131_072
 
         self.tt: OrderedDict[bytes, TTEntry] = OrderedDict()  # transposition table i.e. state cache
-        self.move_hints: OrderedDict[bytes, Move] = (
-            OrderedDict()
-        )  # move hint cache to search moves w/ fifo eviction
         self.killer_moves: dict[int, list[Move]] = {} # key = curr depth, val = 4 killer moves
 
         # telemetry
         self.eval_cnt = 0
         self.tt_stats = CacheStats()
-        self.hint_stats = CacheStats()
 
     def scan_board(self, state: BitBoardState) -> None:
         """
@@ -395,15 +392,13 @@ class StudentAgent(Agent):
             if not mask & obstacles:
                 self.valid_lines.append(mask)
 
-    def get_cache_keys(
-        self, state: BitBoardState, player: int, max_turn: bool, remaining_moves: int
-    ) -> tuple[bytes, bytes]:
+    def get_cache_key(self, state: BitBoardState, player: int, max_turn: bool) -> bytes:
         """
-        Build transposition and move hint cache keys in one pass.
+        Encode the position and side to move. Search depth is stored in the entry.
         """
 
         # < = little endian encoding scheme, 6I = 6 uint32's, 8B = 8 uint8's
-        hint_key = pack(
+        key =  pack(
             "<6I8B",
             state.my_small,
             state.my_medium,
@@ -420,31 +415,24 @@ class StudentAgent(Agent):
             player,
             max_turn,
         )
-        tt_key = hint_key + bytes([remaining_moves])
 
-        return tt_key, hint_key
+        return key
 
     def store_tt_entry(self, tt_key: bytes, entry: TTEntry) -> None:
         """
-        Store a score, evicting the oldest entry when the table is full.
+        Keep the deepest result for a position. Evict oldest when full.
         """
 
-        if len(self.tt) >= self.TT_CACHE_CAP and tt_key not in self.tt:
+        prev = self.tt.get(tt_key)
+
+        if prev is not None and prev.depth > entry.depth:
+            return
+
+        if len(self.tt) >= self.TT_CACHE_CAP and prev is None:
             self.tt_stats.evictions += 1
             self.tt.popitem(last=False)
 
         self.tt[tt_key] = entry
-
-    def store_hint_entry(self, hint_key: bytes, move: Move) -> None:
-        """
-        Store a move hint, evicting the oldest entry when the cache is full.
-        """
-
-        if len(self.move_hints) >= self.MOVE_HINT_CACHE_CAP and hint_key not in self.move_hints:
-            self.hint_stats.evictions += 1
-            self.move_hints.popitem(last=False)
-
-        self.move_hints[hint_key] = move
 
     def _fallback(self, board, reserves, player) -> Move:
         moves = helpers.get_valid_moves(board, reserves, player, True)
@@ -525,12 +513,6 @@ class StudentAgent(Agent):
             self.TT_CACHE_CAP,
             self.tt_stats,
         )
-        logger.debug(
-            "Hint cache: %d/%d cumulative=%s",
-            len(self.move_hints),
-            self.MOVE_HINT_CACHE_CAP,
-            self.hint_stats,
-        )
 
         if best_move is None:  # timed out during depth 1
             return self._fallback(board, reserves, player)
@@ -556,14 +538,23 @@ class StudentAgent(Agent):
         alpha_og, beta_og = alpha, beta
 
         # lookup in transposition table
-        tt_key, hint_key = self.get_cache_keys(state, player, max_turn, max_depth - curr_depth)
+        depth_left = max_depth - curr_depth
+        tt_key = self.get_cache_key(state, player, max_turn)
+
         self.tt_stats.lookups += 1
+
         entry = self.tt.get(tt_key)
         if entry is not None:
             self.tt_stats.hits += 1
+
+        # look at tt entry bound only if depth matches
+        if entry is not None and entry.depth == depth_left:
+            self.tt_stats.depth_hits += 1
+
             if entry.bound == Bound.EXACT:
                 self.tt_stats.returns += 1
                 return entry.move, entry.score
+
             if entry.bound == Bound.LOWER:
                 # if cached score >= beta, MIN already has an eq good or better choice
                 # so we can return early since this branch will be pruned
@@ -588,7 +579,7 @@ class StudentAgent(Agent):
             score = self.eval(state)
 
             # bound is exact bc score is true minimax score
-            entry = TTEntry(None, score, Bound.EXACT)
+            entry = TTEntry(None, depth_left, score, Bound.EXACT)
             self.store_tt_entry(tt_key, entry)
 
             return None, score
@@ -604,18 +595,11 @@ class StudentAgent(Agent):
                 moves.remove(killer)
                 moves.insert(0, killer)
 
-        # lookup in hint cache, override w tt entry if exists
-        self.hint_stats.lookups += 1
-        hint = self.move_hints.get(hint_key)
-        move_stats = self.hint_stats
-        if hint is not None:
-            self.hint_stats.hits += 1
-        if entry is not None and entry.move is not None:
-            hint = entry.move
-            move_stats = self.tt_stats
+        # TT move is useful for hint ordering even when its search depth differs
+        hint = entry.move if entry is not None else None
         if hint is not None and hint in moves:
             if hint != moves[0]:
-                move_stats.promotions += 1
+                self.tt_stats.promotions += 1
             moves.remove(hint)
             moves.insert(0, hint)
 
@@ -713,10 +697,8 @@ class StudentAgent(Agent):
             # exact bound = this is the true minimax score
             flag = Bound.EXACT
 
-        entry = TTEntry(best_move, best_score, flag)
+        entry = TTEntry(best_move, depth_left, best_score, flag)
         self.store_tt_entry(tt_key, entry)
-        if best_move is not None:
-            self.store_hint_entry(hint_key, best_move)
 
         return best_move, best_score
 

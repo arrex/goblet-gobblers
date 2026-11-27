@@ -2,7 +2,7 @@
 
 Examples:
     python scripts/benchmark_cache.py
-    python scripts/benchmark_cache.py --tt-cap 10000 --hint-cap 2000 --seconds 0.2
+    python scripts/benchmark_cache.py --tt-cap 10000 --seconds 0.2
     python scripts/benchmark_cache.py --fresh --output results/cache_fresh.json
 
 Positions follow a seeded random legal playout. Only player 1 is measured, so the
@@ -60,7 +60,7 @@ def measure_step(agent, board, reserves):
             gc_seconds += time.perf_counter() - gc_start
             gc_count += 1
 
-    before = {name: asdict(getattr(agent, name)) for name in ("tt_stats", "hint_stats")}
+    before = asdict(agent.tt_stats)
     gc.callbacks.append(track_gc)
     try:
         start = time.perf_counter()
@@ -78,16 +78,14 @@ def measure_step(agent, board, reserves):
         "gc_seconds": gc_seconds,
         "gc_count": gc_count,
         "tt_size": len(agent.tt),
-        "hint_size": len(agent.move_hints),
     }
-    for name in before:
-        after = asdict(getattr(agent, name))
-        row[name] = {key: value - before[name][key] for key, value in after.items()}
+    after = asdict(agent.tt_stats)
+    row["tt_stats"] = {key: value - before[key] for key, value in after.items()}
     return row
 
 
-def hit_rate(stats):
-    return 100 * stats["hits"] / stats["lookups"] if stats["lookups"] else 0.0
+def hit_rate(stats, field="hits"):
+    return 100 * stats.get(field, 0) / stats["lookups"] if stats["lookups"] else 0.0
 
 
 def main():
@@ -97,23 +95,20 @@ def main():
     parser.add_argument("--steps", type=int, default=12)
     parser.add_argument("--seconds", type=float, default=0.99 * constants.STEP_TIME_LIMIT)
     parser.add_argument("--tt-cap", type=int, help="override the agent's TT capacity")
-    parser.add_argument("--hint-cap", type=int, help="override the agent's hint capacity")
-    parser.add_argument("--fresh", action="store_true", help="clear both caches before each step")
+    parser.add_argument("--fresh", action="store_true", help="clear the TT before each step")
     parser.add_argument("--profile", action="store_true", help="also profile cache storage costs")
     parser.add_argument("--output", type=Path, help="save settings and per-step data as JSON")
     args = parser.parse_args()
     if args.seed < 0 or args.steps < 1 or not 0 < args.seconds < float("inf"):
         parser.error("seed must be nonnegative; steps and seconds must be positive and finite")
-    if any(cap is not None and cap < 1 for cap in (args.tt_cap, args.hint_cap)):
-        parser.error("cache capacities must be positive")
+    if args.tt_cap is not None and args.tt_cap < 1:
+        parser.error("cache capacity must be positive")
 
     constants.configure_rules(allow_moves=True, win_length=4)
     agent = load_agent_class(args.agent)()
     agent.cutoff = args.seconds
     if args.tt_cap is not None:
         agent.TT_CACHE_CAP = args.tt_cap
-    if args.hint_cap is not None:
-        agent.MOVE_HINT_CACHE_CAP = args.hint_cap
     positions = make_positions(args.seed, args.steps)
     settings = {
         "agent": args.agent,
@@ -121,15 +116,12 @@ def main():
         "requested_steps": args.steps,
         "seconds": args.seconds,
         "tt_cap": agent.TT_CACHE_CAP,
-        "hint_cap": agent.MOVE_HINT_CACHE_CAP,
         "fresh": args.fresh,
         "profile": args.profile,
         "rules": constants.current_rules(),
     }
     print(json.dumps(settings), flush=True)
-    print(
-        "step ply  state       seconds   evals/s     TT size hit% evict   hints hit% evict  GC ms clear ms"
-    )
+    print("step ply  state       seconds   evals/s     TT size hit% depth%   evict  GC ms clear ms")
     gc.collect()  # Setup cleanup is outside the measured calls.
     profiler = cProfile.Profile() if args.profile else None
     rows = []
@@ -138,9 +130,8 @@ def main():
         if args.fresh:
             start = time.perf_counter()
             agent.tt.clear()
-            agent.move_hints.clear()
             clear_seconds = time.perf_counter() - start
-        tt_start, hint_start = len(agent.tt), len(agent.move_hints)
+        tt_start = len(agent.tt)
         if profiler is None:
             row = measure_step(agent, board, reserves)
         else:
@@ -149,17 +140,16 @@ def main():
             step=step,
             ply=ply,
             tt_start=tt_start,
-            hint_start=hint_start,
             clear_seconds=clear_seconds,
         )
-        tt, hints = row["tt_stats"], row["hint_stats"]
-        row["state"] = "evicting" if tt["evictions"] or hints["evictions"] else "growing"
+        tt = row["tt_stats"]
+        row["state"] = "evicting" if tt["evictions"] else "growing"
         rows.append(row)
         print(
             f"{step:4} {ply:3}  {row['state']:9} {row['seconds']:8.4f} "
             f"{row['evals_per_second']:9.0f} {row['tt_size']:9} {hit_rate(tt):4.0f} "
-            f"{tt['evictions']:5} {row['hint_size']:7} {hit_rate(hints):4.0f} "
-            f"{hints['evictions']:5} {row['gc_seconds'] * 1000:6.1f} "
+            f"{hit_rate(tt, 'depth_hits'):6.0f} {tt['evictions']:7} "
+            f"{row['gc_seconds'] * 1000:6.1f} "
             f"{clear_seconds * 1000:8.1f}",
             flush=True,
         )
@@ -178,17 +168,18 @@ def main():
                 f"{100 * gc_seconds / seconds:.1f}% of step time in GC"
             )
     if not any(row["state"] == "evicting" for row in rows):
-        print("No evictions observed. Try more steps or smaller --tt-cap / --hint-cap.")
+        print("No evictions observed. Try more steps or a smaller --tt-cap.")
     if len(rows) < args.steps:
         print(f"Playout ended after {len(rows)} measured positions; try another --seed for more.")
     print(
         "Early wins may return before the time budget. Use --fresh for a separate fresh-cache run."
     )
+    print("hit% counts positions found; depth% counts hits at the requested remaining depth.")
     print("clear ms is outside step time; GC ms is included in step time.")
     if profiler is not None:
         print("\nProfiling adds overhead; use this run to locate costs, not compare throughput.")
         pstats.Stats(profiler, stream=sys.stdout).strip_dirs().sort_stats("cumulative").print_stats(
-            r"store_tt_entry|store_hint_entry|popitem"
+            r"store_tt_entry|popitem"
         )
     if args.output:
         args.output.parent.mkdir(parents=True, exist_ok=True)

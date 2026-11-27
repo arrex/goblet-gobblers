@@ -6,7 +6,7 @@ from math import inf
 from unittest.mock import patch
 
 import helpers
-from agents.student_agent import BitBoardSerde, StudentAgent
+from agents.student_agent import BitBoardSerde, Bound, StudentAgent, TTEntry
 
 
 class BitboardSearchTests(unittest.TestCase):
@@ -17,24 +17,72 @@ class BitboardSearchTests(unittest.TestCase):
         self.agent.cutoff = 0.05
 
     def test_keys_distinguish_every_state_field_and_player(self):
-        original = self.agent.get_cache_keys(self.state, 1, True, 2)
+        original = self.agent.get_cache_key(self.state, 1, True)
         for field in fields(self.state):
             # Flip a low bit even in hidden layers: keys must retain those pieces too.
             changed = replace(self.state, **{field.name: getattr(self.state, field.name) ^ 1})
             with self.subTest(field=field.name):
-                actual = self.agent.get_cache_keys(changed, 1, True, 2)
-                self.assertNotEqual(original[0], actual[0])
-                self.assertNotEqual(original[1], actual[1])
+                actual = self.agent.get_cache_key(changed, 1, True)
+                self.assertNotEqual(original, actual)
         for player, max_turn in ((2, True), (1, False)):
-            actual = self.agent.get_cache_keys(self.state, player, max_turn, 2)
-            self.assertNotEqual(original[0], actual[0])
-            self.assertNotEqual(original[1], actual[1])
+            actual = self.agent.get_cache_key(self.state, player, max_turn)
+            self.assertNotEqual(original, actual)
 
-    def test_depth_changes_score_key_but_preserves_move_hint(self):
-        shallow = self.agent.get_cache_keys(self.state, 1, True, 1)
-        deep = self.agent.get_cache_keys(self.state, 1, True, 3)
-        self.assertNotEqual(shallow[0], deep[0])
-        self.assertEqual(shallow[1], deep[1])
+    def test_cache_retains_the_deepest_result_for_each_position(self):
+        key = self.agent.get_cache_key(self.state, 1, True)
+        move = self.state.get_valid_moves(True, True)[0]
+        shallow = TTEntry(None, 0, 10, Bound.EXACT)
+        deep = TTEntry(move, 3, 20, Bound.LOWER)
+        for entry in (shallow, deep, shallow):
+            self.agent.store_tt_entry(key, entry)
+        self.assertEqual(len(self.agent.tt), 1)
+        self.assertIs(self.agent.tt[key], deep)
+
+    def test_full_cache_updates_existing_positions_without_eviction(self):
+        self.agent.TT_CACHE_CAP = 2
+        entry = TTEntry(None, 1, 0, Bound.EXACT)
+        for key in (b"first", b"second", b"first", b"third"):
+            self.agent.store_tt_entry(key, entry)
+        self.assertEqual(list(self.agent.tt), [b"second", b"third"])
+        self.assertEqual(self.agent.tt_stats.evictions, 1)
+
+    def test_matching_depth_scores_and_bounds_can_return_from_cache(self):
+        move = self.state.get_valid_moves(True, True)[-1]
+        for bound, score in ((Bound.EXACT, 7), (Bound.LOWER, 10), (Bound.UPPER, -10)):
+            with self.subTest(bound=bound):
+                agent = StudentAgent()
+                agent.deadline = inf
+                key = agent.get_cache_key(self.state, 1, True)
+                agent.tt[key] = TTEntry(move, 1, score, bound)
+                with patch.object(agent, "eval", side_effect=AssertionError("cached search")):
+                    result = agent.minimax(1, 2, True, 0, 1, -10, 10, self.state)
+                self.assertEqual(result, (move, score))
+                self.assertEqual(agent.tt_stats.depth_hits, 1)
+                self.assertEqual(agent.tt_stats.returns, 1)
+
+    def test_other_depths_supply_a_move_but_never_a_score_or_bound(self):
+        move = self.state.get_valid_moves(True, True)[-1]
+        for depth in (0, 2):
+            for bound, score in ((Bound.EXACT, 999), (Bound.LOWER, 999), (Bound.UPPER, -999)):
+                with self.subTest(depth=depth, bound=bound):
+                    agent = StudentAgent()
+                    agent.deadline = inf
+                    key = agent.get_cache_key(self.state, 1, True)
+                    agent.tt[key] = TTEntry(move, depth, score, bound)
+                    with patch.object(agent, "eval", return_value=0) as evaluate:
+                        result = agent.minimax(1, 2, True, 0, 1, -10, 10, self.state)
+                    self.assertEqual(result, (move, 0))
+                    self.assertGreater(evaluate.call_count, 1)
+                    self.assertEqual(agent.tt_stats.depth_hits, 0)
+
+    def test_winning_scores_keep_the_requested_depth_bonus(self):
+        board = self.board.copy()
+        board[0, :3, 2] = 1
+        state = BitBoardSerde.serialize(board, self.reserves, 1, 2)
+        self.agent.deadline = inf
+        for depth in (1, 2, 1):
+            _, score = self.agent.minimax(1, 2, True, 0, depth, -inf, inf, state)
+            self.assertEqual(score, 999_999 + depth - 1)
 
     def test_hint_then_four_killers_are_searched_without_duplicates(self):
         legal = self.state.get_valid_moves(True, True)
@@ -43,8 +91,8 @@ class BitboardSearchTests(unittest.TestCase):
                 agent = StudentAgent()
                 agent.deadline = inf
                 agent.killer_moves[0] = [legal[-1], legal[-2], legal[-3], legal[-4]]
-                _, hint_key = agent.get_cache_keys(self.state, 1, True, 1)
-                agent.move_hints[hint_key] = hint
+                key = agent.get_cache_key(self.state, 1, True)
+                agent.tt[key] = TTEntry(hint, 2, 0, Bound.EXACT)
                 searched = []
                 do_move = type(self.state).do_move
 
@@ -75,8 +123,8 @@ class BitboardSearchTests(unittest.TestCase):
         # A different first move pushes out the oldest; repeated cutoffs stay distinct.
         for move in (legal[-2], legal[-3], legal[-4], legal[-5], legal[-5]):
             self.agent.tt.clear()
-            _, hint_key = self.agent.get_cache_keys(self.state, 1, True, 1)
-            self.agent.move_hints[hint_key] = move
+            key = self.agent.get_cache_key(self.state, 1, True)
+            self.agent.tt[key] = TTEntry(move, 2, 0, Bound.EXACT)
             with patch.object(self.agent, "eval", return_value=0):
                 self.agent.minimax(1, 2, True, 0, 1, -inf, -1, self.state)
         self.assertEqual(self.agent.killer_moves[0], [legal[-5], legal[-4], legal[-3], legal[-2]])
