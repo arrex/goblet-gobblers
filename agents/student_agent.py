@@ -1,3 +1,4 @@
+import gc
 import logging
 import time
 from collections import OrderedDict
@@ -337,11 +338,14 @@ class StudentAgent(Agent):
         within INIT_TIME_LIMIT seconds.
         """
 
+        # disable garbage collection
+        gc.disable()
+
         super().__init__()
         self.name = "StudentAgent"  # do not modify name
 
         self.deadline = 0
-        self.cutoff = 0.95 * STEP_TIME_LIMIT
+        self.cutoff = 0.95 * STEP_TIME_LIMIT  # give 100 ms of headroom
 
         self.board_scanned = False
         self.valid_lines = []  # 2-bit cell masks excluding obstacle lines
@@ -399,7 +403,7 @@ class StudentAgent(Agent):
         """
 
         # < = little endian encoding scheme, 6I = 6 uint32's, 8B = 8 uint8's
-        key =  pack(
+        key = pack(
             "<6I8B",
             state.my_small,
             state.my_medium,
@@ -482,12 +486,18 @@ class StudentAgent(Agent):
         """
 
         self.deadline = time.perf_counter() + self.cutoff
+
         self.eval_cnt = 0
         # reset move ordering heuristics each turn
         self.killer_moves.clear()
         # clear history table
         self.history[True].clear()
         self.history[False].clear()
+
+        # perform garbage collection at beginning of each turn to not disrupt search
+        # if we allow gc during search, we run the risk of a soft timeout
+        # running gc explicitly gives us granular control
+        gc.collect()
 
         bitboard_state = BitBoardSerde.serialize(board, reserves, player, opponent)
 
@@ -640,7 +650,9 @@ class StudentAgent(Agent):
         history = self.history[max_turn]
         # with 1 ply left, only need win check & eval
         if history and depth_left > 1:
-            remaining.sort(key=lambda move: history.get((move.src, move.dest, move.size), 0), reverse=True)
+            remaining.sort(
+                key=lambda move: history.get((move.src, move.dest, move.size), 0), reverse=True
+            )
         moves += remaining
 
         best_score, best_move = -inf if max_turn else inf, None
@@ -728,7 +740,7 @@ class StudentAgent(Agent):
                     killers.remove(move)
                 killers.insert(0, move)
 
-                del killers[4:] # trim list to cap at 4 kiler moves
+                del killers[4:]  # trim list to cap at 4 kiler moves
 
                 break
 
@@ -802,7 +814,7 @@ class StudentAgent(Agent):
             self.scan_board(state)
             self.board_scanned = True
 
-        my_small, my_medium, my_large,opp_small, opp_medium, opp_large = state.visible_layers()
+        my_small, my_medium, my_large, opp_small, opp_medium, opp_large = state.visible_layers()
 
         my_reserves = (
             state.my_small_reserve,
