@@ -40,8 +40,8 @@ autoplay strict="false" agent=DEFAULT_AGENT:
     {{ if strict == "true" { "--strict" } else { "" } }}
 
 
-backtest strict="false" prev="backtest/minimax_agent.py":
-    just autoplay {{strict}} {{prev}}
+backtest workers="4" seeds="12" strict="false":
+    .venv/bin/python tuning/round_robin.py --backtest --workers {{quote(workers)}} --seeds {{quote(seeds)}} {{ if strict == "true" { "--strict" } else { "" } }}
 
 
 profile limit="25" output="":
