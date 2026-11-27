@@ -48,8 +48,12 @@ profile limit="25" output="":
     .venv/bin/python scripts/profiler.py --limit {{quote(limit)}} {{ if output == "" { "" } else { "--output " + quote(output) } }}
 
 
-benchmark agent="student_agent":
-    .venv/bin/python scripts/benchmark.py --agent {{quote(agent)}}
+bench-eval agent="student_agent":
+    .venv/bin/python scripts/benchmark_eval.py --agent {{quote(agent)}}
+
+
+bench-cache agent="student_agent" steps="12":
+    .venv/bin/python scripts/benchmark_cache.py --agent {{quote(agent)}} --steps {{quote(steps)}}
 
 
 rr workers="4" seeds="12" strict="false":
