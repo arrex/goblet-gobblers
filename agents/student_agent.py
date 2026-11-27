@@ -72,10 +72,16 @@ class BitBoardState:
         all_medium = self.my_medium | self.opp_medium
 
         if player:
-            my_small_layer, my_medium_layer, my_large_layer = self.my_small, self.my_medium, self.my_large
+            my_small_layer, my_medium_layer, my_large_layer = (
+                self.my_small,
+                self.my_medium,
+                self.my_large,
+            )
         else:
             my_small_layer, my_medium_layer, my_large_layer = (
-                self.opp_small, self.opp_medium, self.opp_large
+                self.opp_small,
+                self.opp_medium,
+                self.opp_large,
             )
 
         return (
@@ -122,13 +128,9 @@ class BitBoardState:
             destinations.append(cells)
 
         if player:
-            my_reserves = (
-                self.my_small_reserve, self.my_medium_reserve, self.my_large_reserve
-            )
+            my_reserves = (self.my_small_reserve, self.my_medium_reserve, self.my_large_reserve)
         else:
-            my_reserves = (
-                self.opp_small_reserve, self.opp_medium_reserve, self.opp_large_reserve
-            )
+            my_reserves = (self.opp_small_reserve, self.opp_medium_reserve, self.opp_large_reserve)
 
         moves: list[Move] = []
         for size in (SMALL, MEDIUM, LARGE):
@@ -306,15 +308,11 @@ class StudentAgent(Agent):
         smalls_weight=1,  # num of small goblets in reserve
         vulnerable_threes_weight=-100,  # coverable 3-piece lines
         vulnerable_twos_weight=-20,  # coverable 2-piece lines
-        fixed_depth: Optional[int] = None,  # None = iterative deepening
-        cutoff: Optional[float] = 0.99 * STEP_TIME_LIMIT,  # None = 0.99 * STEP_TIME_LIMIT
     ) -> None:
         """
         Set up your agent. This runs once per game, before the first move, and must finish
         within INIT_TIME_LIMIT seconds.
         """
-        self.fixed_depth = fixed_depth
-        self.cutoff = cutoff
 
         super().__init__()
         self.name = "StudentAgent"  # do not modify name
@@ -323,9 +321,10 @@ class StudentAgent(Agent):
         self.cutoff = 0.99 * STEP_TIME_LIMIT
 
         self.board_scanned = False
-        self.valid_lines: list[int] = []  # 2-bit cell masks excluding obstacle lines
-        self.eval_weights = np.array(
-            [
+        self.valid_lines = []  # 2-bit cell masks excluding obstacle lines
+        self.eval_weights = [
+            float(weight)
+            for weight in (
                 threes_weight,
                 twos_weight,
                 ones_weight,
@@ -335,9 +334,8 @@ class StudentAgent(Agent):
                 smalls_weight,
                 vulnerable_threes_weight,
                 vulnerable_twos_weight,
-            ],
-            dtype=float,
-        )
+            )
+        ]
 
         self.TT_CACHE_CAP = 655_360
         self.MOVE_HINT_CACHE_CAP = 131_072
@@ -477,13 +475,6 @@ class StudentAgent(Agent):
         self.killer_moves.clear()
 
         bitboard_state = BitBoardSerde.serialize(board, reserves, player, opponent)
-
-        if self.fixed_depth is not None:
-            self.deadline = inf  # no timeout; harness uses soft_limit=inf for these runs
-            move, _ = self.minimax(
-                player, opponent, True, 0, self.fixed_depth, -inf, inf, bitboard_state
-            )
-            return move if move is not None else self._fallback(board, reserves, player)
 
         # use ids to search for best move
         depth_limit, best_move = 1, None
@@ -792,17 +783,15 @@ class StudentAgent(Agent):
             )
         )
 
-        features = np.array(
-            [
-                my_threes - opp_threes,
-                my_twos - opp_twos,
-                my_ones - opp_ones,
-                my_control - opp_control,
-                my_reserves[LARGE] - opp_reserves[LARGE],
-                my_reserves[MEDIUM] - opp_reserves[MEDIUM],
-                my_reserves[SMALL] - opp_reserves[SMALL],
-                my_vulnerable_threes - opp_vulnerable_threes,
-                my_vulnerable_twos - opp_vulnerable_twos,
-            ]
+        weights = self.eval_weights
+        return (
+            (my_threes - opp_threes) * weights[0]
+            + (my_twos - opp_twos) * weights[1]
+            + (my_ones - opp_ones) * weights[2]
+            + (my_control - opp_control) * weights[3]
+            + (my_reserves[LARGE] - opp_reserves[LARGE]) * weights[4]
+            + (my_reserves[MEDIUM] - opp_reserves[MEDIUM]) * weights[5]
+            + (my_reserves[SMALL] - opp_reserves[SMALL]) * weights[6]
+            + (my_vulnerable_threes - opp_vulnerable_threes) * weights[7]
+            + (my_vulnerable_twos - opp_vulnerable_twos) * weights[8]
         )
-        return np.dot(features, self.eval_weights)

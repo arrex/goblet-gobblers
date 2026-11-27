@@ -12,7 +12,8 @@ class BitboardSearchTests(unittest.TestCase):
     def setUp(self):
         self.board, self.reserves, _, _ = helpers.new_game(4)
         self.state = BitBoardSerde.serialize(self.board, self.reserves, 1, 2)
-        self.agent = StudentAgent(fixed_depth=2)
+        self.agent = StudentAgent()
+        self.agent.cutoff = 0.05
 
     def test_keys_distinguish_every_state_field_and_player(self):
         original = self.agent.get_cache_keys(self.state, 1, True, 2)
