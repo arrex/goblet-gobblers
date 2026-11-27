@@ -365,8 +365,12 @@ class StudentAgent(Agent):
 
         self.TT_CACHE_CAP = 655_360
 
-        self.tt: OrderedDict[bytes, TTEntry] = OrderedDict()  # transposition table i.e. state cache
-        self.killer_moves: dict[int, list[Move]] = {} # key = curr depth, val = 4 killer moves
+        # transposition table i.e. state cache
+        self.tt: OrderedDict[bytes, TTEntry] = OrderedDict()
+        # key = curr depth, val = 4 killer moves
+        self.killer_moves: dict[int, list[Move]] = {}
+        # one dict for max player, one for min player -> val = dict = maps move to cutoff freq
+        self.history: dict[bool, dict[tuple, int]] = {True: {}, False: {}}
 
         # telemetry
         self.eval_cnt = 0
@@ -483,8 +487,11 @@ class StudentAgent(Agent):
 
         self.deadline = time.perf_counter() + self.cutoff
         self.eval_cnt = 0
-        # killer moves heuristic is scoped to each search ply
+        # reset move ordering heuristics each turn
         self.killer_moves.clear()
+        # clear history table
+        self.history[True].clear()
+        self.history[False].clear()
 
         bitboard_state = BitBoardSerde.serialize(board, reserves, player, opponent)
 
@@ -592,10 +599,11 @@ class StudentAgent(Agent):
         if not moves:
             return None, -inf
 
-        # tt hint first, then newest killers, then remaining moves
+        # tt hint first, then newest killers, then history-ranked remaining moves
         killers = self.killer_moves.get(curr_depth, [])
         hint = entry.move if entry is not None else None
 
+        remaining = moves
         if killers or hint is not None:
             killer_moves = dict.fromkeys((m.src, m.dest, m.size) for m in killers)
 
@@ -629,8 +637,15 @@ class StudentAgent(Agent):
                 moves = [hint_move] + [move for move in legal_killers if move is not hint_move]
             else:
                 moves = legal_killers
+        else:
+            moves = []
 
-            moves += remaining
+        # sort remaining moves by history (moves that have generated more cutoffs are ranked higher)
+        history = self.history[max_turn]
+        # with 1 ply left, only need win check & eval
+        if history and depth_left > 1:
+            remaining.sort(key=lambda move: history.get((move.src, move.dest, move.size), 0), reverse=True)
+        moves += remaining
 
         best_score, best_move = -inf if max_turn else inf, None
         for move in moves:
@@ -704,6 +719,10 @@ class StudentAgent(Agent):
                 beta = min(best_score, beta)
 
             if alpha >= beta:
+                # reward cutoffs for either side, keeping scores bounded
+                key = (move.src, move.dest, move.size)
+                history[key] = min(history.get(key, 0) + depth_left * depth_left, 16_384)
+
                 if curr_depth not in self.killer_moves:
                     self.killer_moves[curr_depth] = []
                 killers = self.killer_moves[curr_depth]
