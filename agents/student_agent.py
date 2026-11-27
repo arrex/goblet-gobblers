@@ -592,19 +592,45 @@ class StudentAgent(Agent):
         if not moves:
             return None, -inf
 
-        # insert oldest first -> LIFO (most recent killer ends up at the front)
-        for killer in reversed(self.killer_moves.get(curr_depth, [])):
-            if killer in moves:
-                moves.remove(killer)
-                moves.insert(0, killer)
-
-        # TT move is useful for hint ordering even when its search depth differs
+        # tt hint first, then newest killers, then remaining moves
+        killers = self.killer_moves.get(curr_depth, [])
         hint = entry.move if entry is not None else None
-        if hint is not None and hint in moves:
-            if hint != moves[0]:
-                self.tt_stats.promotions += 1
-            moves.remove(hint)
-            moves.insert(0, hint)
+
+        if killers or hint is not None:
+            killer_moves = dict.fromkeys((m.src, m.dest, m.size) for m in killers)
+
+            hint_key = (hint.src, hint.dest, hint.size) if hint is not None else None
+            hint_move = None
+
+            remaining = []
+
+            # scan legal moves once, matching by source, destination and size
+            for move in moves:
+                key = (move.src, move.dest, move.size)
+                is_hint = key == hint_key
+
+                if is_hint:
+                    hint_move = move
+                if key in killer_moves:
+                    killer_moves[key] = move
+                elif not is_hint:
+                    remaining.append(move)
+
+            # dict order keeps killers newest first and skips dupes
+            legal_killers = [move for move in killer_moves.values() if move is not None]
+
+            if hint_move is not None:
+                # promotions count whether the hint moves ahead of the first killer
+                first_move = legal_killers[0] if legal_killers else moves[0]
+
+                if hint_move != first_move:
+                    self.tt_stats.promotions += 1
+
+                moves = [hint_move] + [move for move in legal_killers if move is not hint_move]
+            else:
+                moves = legal_killers
+
+            moves += remaining
 
         best_score, best_move = -inf if max_turn else inf, None
         for move in moves:
