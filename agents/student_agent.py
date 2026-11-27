@@ -55,42 +55,33 @@ class BitBoardState:
     opp_medium_reserve: int
     opp_large_reserve: int
 
-    def top_view(self, player: bool) -> int:
+    def top_view(self) -> tuple[int, int]:
         """
-        Returns top view of bitboard state. Similar to helpers.top_view().
+        Returns (my, opponent) top views of bitboard state.
         """
 
-        my_small, my_medium, my_large = self.visible_layers(player)
-        return my_small | my_medium | my_large
+        my_small, my_medium, my_large, opp_small, opp_medium, opp_large = self.visible_layers()
+        return my_small | my_medium | my_large, opp_small | opp_medium | opp_large
 
-    def visible_layers(self, player: bool) -> tuple[int, int, int]:
+    def visible_layers(self) -> tuple[int, int, int, int, int, int]:
         """
-        Returns visible (small, medium, large) masks for the selected player.
+        Returns visible (small, medium, large) masks for both players.
         """
 
         all_large = self.my_large | self.opp_large
         all_medium = self.my_medium | self.opp_medium
 
-        if player:
-            my_small_layer, my_medium_layer, my_large_layer = (
-                self.my_small,
-                self.my_medium,
-                self.my_large,
-            )
-        else:
-            my_small_layer, my_medium_layer, my_large_layer = (
-                self.opp_small,
-                self.opp_medium,
-                self.opp_large,
-            )
-
         return (
             # small goblets only visible if not larger (large or med) goblets covering it
-            my_small_layer & BitBoardSerde.GOBLET_MASK & ~(all_large | all_medium),
+            self.my_small & BitBoardSerde.GOBLET_MASK & ~(all_large | all_medium),
             # med goblets only visible if no larger (large) goblets covering it
-            my_medium_layer & BitBoardSerde.GOBLET_MASK & ~all_large,
+            self.my_medium & BitBoardSerde.GOBLET_MASK & ~all_large,
             # large goblets always visible
-            my_large_layer & BitBoardSerde.GOBLET_MASK,
+            self.my_large & BitBoardSerde.GOBLET_MASK,
+            # do the same for opponent
+            self.opp_small & BitBoardSerde.GOBLET_MASK & ~(all_large | all_medium),
+            self.opp_medium & BitBoardSerde.GOBLET_MASK & ~all_large,
+            self.opp_large & BitBoardSerde.GOBLET_MASK,
         )
 
     def get_valid_moves(self, player: bool, allow_moves: Optional[bool] = None) -> list[Move]:
@@ -143,8 +134,14 @@ class BitBoardState:
         if not allow_moves:
             return moves
 
-        my_small, my_medium, my_large = self.visible_layers(player)
+        my_small, my_medium, my_large, opp_small, opp_medium, opp_large = self.visible_layers()
+
+        # seat swap between min and max
+        if not player:
+            my_small, my_medium, my_large = opp_small, opp_medium, opp_large
+
         sources = my_small | my_medium | my_large
+
         while sources:
             source_bit = sources & -sources
             cell = (source_bit.bit_length() - 1) // 2
@@ -449,8 +446,7 @@ class StudentAgent(Agent):
         Check top view bitboards, giving an uncovered opponent win priority.
         """
 
-        my_top_view = state.top_view(True)
-        opp_top_view = state.top_view(False)
+        my_top_view, opp_top_view = state.top_view()
 
         # game state explicitly encodes ownership, but the current "player" swaps between
         # player and opponent, so this helps determine who the protagonist i.e. the mover
@@ -806,8 +802,7 @@ class StudentAgent(Agent):
             self.scan_board(state)
             self.board_scanned = True
 
-        my_small, my_medium, my_large = state.visible_layers(True)
-        opp_small, opp_medium, opp_large = state.visible_layers(False)
+        my_small, my_medium, my_large,opp_small, opp_medium, opp_large = state.visible_layers()
 
         my_reserves = (
             state.my_small_reserve,
