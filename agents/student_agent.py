@@ -689,48 +689,45 @@ class StudentAgent(Agent):
         return best_move, best_score
 
     def count_lines(
-        self, my_top_view: int, my_vulnerable_top_view: int, opp_large: int
+        self,
+        my_top_view: int,
+        opp_top_view: int,
+        my_vulnerable_top_view: int,
+        opp_vulnerable_top_view: int,
+        my_large: int,
+        opp_large: int,
     ) -> tuple[int, int, int, int, int, int]:
         """
-        Count line features and control from visible-piece masks.
+        Count both players' lines and returns diff between "me" and "opponent".
 
-        Player top view = bitboard state encoding top view of player's
-            pieces on the board
+        Large enemy pieces block line features, but never the control count.
 
-        Player vulnerable top view = bitboard state encoding vulnerable
-            pieces (ones that can be covered by opp pieces in reserve)
-
-        Opponent large = bitboard state marking cells containing enemy
-            large pieces
+        Vulnerable masks contain visible pieces coverable by enemy reserves.
         """
-
         counter = [0] * (WIN_LENGTH + 1)
         vulnerable_twos = vulnerable_threes = 0
         control = 0
 
         for line in self.valid_lines:
-            # goblet = 01 -> count 1 bits
-            cnt = (my_top_view & line).bit_count()
+            my_count = (my_top_view & line).bit_count()
+            opp_count = (opp_top_view & line).bit_count()
+            control += my_count - opp_count
 
-            # control includes every valid line, even yone blocked by an enemy large
-            # piece on 3 valid lines contributes 3 times
-            # piece on 2 valid lines contributes twice
-            # piece on 1 valid line contributes only once
-            control += cnt
+            if not opp_large & line:
+                counter[my_count] += 1
+                if my_vulnerable_top_view & line:
+                    if my_count == 2:
+                        vulnerable_twos += 1
+                    elif my_count == 3:
+                        vulnerable_threes += 1
 
-            # cannot win w opponent large blocking line
-            if opp_large & line:
-                continue
-
-            counter[cnt] += 1
-
-            # check if there is at least one vulnerable piece in curr line
-            vulnerable_cnt = (my_vulnerable_top_view & line).bit_count()
-            if vulnerable_cnt > 0:
-                if cnt == 2:
-                    vulnerable_twos += 1
-                elif cnt == 3:
-                    vulnerable_threes += 1
+            if not my_large & line:
+                counter[opp_count] -= 1
+                if opp_vulnerable_top_view & line:
+                    if opp_count == 2:
+                        vulnerable_twos -= 1
+                    elif opp_count == 3:
+                        vulnerable_threes -= 1
 
         return counter[1], counter[2], counter[3], vulnerable_twos, vulnerable_threes, control
 
@@ -768,30 +765,24 @@ class StudentAgent(Agent):
         elif my_reserves[MEDIUM] > 0:
             opp_vulnerable = opp_small
 
-        my_ones, my_twos, my_threes, my_vulnerable_twos, my_vulnerable_threes, my_control = (
-            self.count_lines(
-                my_top_view=my_small | my_medium | my_large,
-                my_vulnerable_top_view=my_vulnerable,
-                opp_large=opp_large,
-            )
-        )
-        opp_ones, opp_twos, opp_threes, opp_vulnerable_twos, opp_vulnerable_threes, opp_control = (
-            self.count_lines(
-                my_top_view=opp_small | opp_medium | opp_large,
-                my_vulnerable_top_view=opp_vulnerable,
-                opp_large=my_large,
-            )
+        ones, twos, threes, vulnerable_twos, vulnerable_threes, control = self.count_lines(
+            my_top_view=my_small | my_medium | my_large,
+            opp_top_view=opp_small | opp_medium | opp_large,
+            my_vulnerable_top_view=my_vulnerable,
+            opp_vulnerable_top_view=opp_vulnerable,
+            my_large=my_large,
+            opp_large=opp_large,
         )
 
         weights = self.eval_weights
         return (
-            (my_threes - opp_threes) * weights[0]
-            + (my_twos - opp_twos) * weights[1]
-            + (my_ones - opp_ones) * weights[2]
-            + (my_control - opp_control) * weights[3]
+            threes * weights[0]
+            + twos * weights[1]
+            + ones * weights[2]
+            + control * weights[3]
             + (my_reserves[LARGE] - opp_reserves[LARGE]) * weights[4]
             + (my_reserves[MEDIUM] - opp_reserves[MEDIUM]) * weights[5]
             + (my_reserves[SMALL] - opp_reserves[SMALL]) * weights[6]
-            + (my_vulnerable_threes - opp_vulnerable_threes) * weights[7]
-            + (my_vulnerable_twos - opp_vulnerable_twos) * weights[8]
+            + vulnerable_threes * weights[7]
+            + vulnerable_twos * weights[8]
         )
