@@ -344,7 +344,7 @@ class StudentAgent(Agent):
         self.name = "StudentAgent"  # do not modify name
 
         self.deadline = 0
-        self.cutoff = 0.99 * STEP_TIME_LIMIT
+        self.cutoff = 0.95 * STEP_TIME_LIMIT
 
         self.board_scanned = False
         self.valid_lines = []  # 2-bit cell masks excluding obstacle lines
@@ -578,6 +578,9 @@ class StudentAgent(Agent):
         if curr_depth == max_depth:
             score = self.eval(state)
 
+            if time.perf_counter() >= self.deadline:
+                raise TimeoutError
+
             # bound is exact bc score is true minimax score
             entry = TTEntry(None, depth_left, score, Bound.EXACT)
             self.store_tt_entry(tt_key, entry)
@@ -657,6 +660,9 @@ class StudentAgent(Agent):
                         new_bitboard_state,
                     )
 
+            if time.perf_counter() >= self.deadline:
+                raise TimeoutError
+
             # compare to best seen so far
             if (
                 not best_move
@@ -696,6 +702,9 @@ class StudentAgent(Agent):
             # best score found strictly between (alpha, beta)
             # exact bound = this is the true minimax score
             flag = Bound.EXACT
+
+        if time.perf_counter() >= self.deadline:
+            raise TimeoutError
 
         entry = TTEntry(best_move, depth_left, best_score, flag)
         self.store_tt_entry(tt_key, entry)
