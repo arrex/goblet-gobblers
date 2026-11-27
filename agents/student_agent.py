@@ -4,6 +4,7 @@ from collections import OrderedDict
 from dataclasses import dataclass
 from enum import Enum, auto
 from math import inf, nextafter
+from struct import pack
 from typing import Optional, Tuple
 
 import numpy as np
@@ -12,7 +13,7 @@ from numpy.typing import NDArray
 import constants
 import helpers
 from agents.agent import Agent
-from constants import BOARD_SIZE, EMPTY, LARGE, MEDIUM, OBSTACLE, SMALL, STEP_TIME_LIMIT, WIN_LENGTH
+from constants import BOARD_SIZE, LARGE, MEDIUM, OBSTACLE, SMALL, STEP_TIME_LIMIT, WIN_LENGTH
 from helpers import Move
 from store import register_agent
 
@@ -373,13 +374,30 @@ class StudentAgent(Agent):
                 self.valid_lines.append(mask)
 
     def get_cache_keys(
-        self, board: NDArray[np.int8], reserves: NDArray[np.int8], player: int, remaining_moves: int
+        self, state: BitBoardState, player: int, max_turn: bool, remaining_moves: int
     ) -> tuple[bytes, bytes]:
         """
         Build transposition and move hint cache keys in one pass.
         """
 
-        hint_key = helpers.state_key(board, reserves, player)
+        # < = little endian encoding scheme, 6I = 6 uint32's, 8B = 8 uint8's
+        hint_key = pack(
+            "<6I8B",
+            state.my_small,
+            state.my_medium,
+            state.my_large,
+            state.opp_small,
+            state.opp_medium,
+            state.opp_large,
+            state.my_small_reserve,
+            state.my_medium_reserve,
+            state.my_large_reserve,
+            state.opp_small_reserve,
+            state.opp_medium_reserve,
+            state.opp_large_reserve,
+            player,
+            max_turn,
+        )
         tt_key = hint_key + bytes([remaining_moves])
 
         return tt_key, hint_key
@@ -409,23 +427,6 @@ class StudentAgent(Agent):
     def _fallback(self, board, reserves, player) -> Move:
         moves = helpers.get_valid_moves(board, reserves, player, True)
         return moves[0]
-
-    def do_move(
-        self, board: NDArray[np.int8], reserves: NDArray[np.int8], player: int, move: Move
-    ) -> None:
-        """
-        Mutate state using move that we know is legal. Same impl as helpers.execute_move()
-        but without all the validation checks.
-        """
-
-        if move.src is None:
-            reserves[player, move.size] -= 1
-        else:
-            row, col = move.src
-            board[row, col, move.size] = EMPTY
-
-        row, col = move.dest
-        board[row, col, move.size] = player
 
     def check_winner(
         self, state: BitBoardState, player: int, opponent: int, player_moved: bool
@@ -480,7 +481,7 @@ class StudentAgent(Agent):
         if self.fixed_depth is not None:
             self.deadline = inf  # no timeout; harness uses soft_limit=inf for these runs
             move, _ = self.minimax(
-                board, reserves, player, opponent, True, 0, self.fixed_depth, -inf, inf, bitboard_state
+                player, opponent, True, 0, self.fixed_depth, -inf, inf, bitboard_state
             )
             return move if move is not None else self._fallback(board, reserves, player)
 
@@ -489,7 +490,7 @@ class StudentAgent(Agent):
         while time.perf_counter() < self.deadline:
             try:
                 candidate, score = self.minimax(
-                    board, reserves, player, opponent, True, 0, depth_limit, -inf, inf, bitboard_state
+                    player, opponent, True, 0, depth_limit, -inf, inf, bitboard_state
                 )
             except TimeoutError:
                 break
@@ -524,8 +525,6 @@ class StudentAgent(Agent):
 
     def minimax(
         self,
-        board: NDArray[np.int8],
-        reserves: NDArray[np.int8],
         player: int,
         opponent: int,
         max_turn: bool,
@@ -539,12 +538,10 @@ class StudentAgent(Agent):
         if time.perf_counter() >= self.deadline:
             raise TimeoutError
 
-        # select curr player
-        curr = player if max_turn else opponent
         alpha_og, beta_og = alpha, beta
 
         # lookup in transposition table
-        tt_key, hint_key = self.get_cache_keys(board, reserves, curr, max_depth - curr_depth)
+        tt_key, hint_key = self.get_cache_keys(state, player, max_turn, max_depth - curr_depth)
         self.tt_stats.lookups += 1
         entry = self.tt.get(tt_key)
         if entry is not None:
@@ -581,9 +578,6 @@ class StudentAgent(Agent):
 
             return None, score
 
-        # select curr player
-        curr = player if max_turn else opponent
-
         # get legal moves
         moves = state.get_valid_moves(player=max_turn, allow_moves=True)
         if not moves:
@@ -617,8 +611,6 @@ class StudentAgent(Agent):
                 raise TimeoutError
 
             # apply move to get new state
-            new_board, new_reserves = helpers.copy_state(board, reserves)
-            self.do_move(new_board, new_reserves, curr, move)
             new_bitboard_state = state.do_move(move, player_turn=max_turn)
 
             # check for win condition
@@ -644,8 +636,6 @@ class StudentAgent(Agent):
                         search_alpha = max(alpha, nextafter(beta, -inf))
 
                 _, score = self.minimax(
-                    new_board,
-                    new_reserves,
                     player,
                     opponent,
                     not max_turn,
@@ -659,8 +649,6 @@ class StudentAgent(Agent):
                 # an improvement inside the full window needs an exact search
                 if best_move is not None and alpha < score < beta:
                     _, score = self.minimax(
-                        new_board,
-                        new_reserves,
                         player,
                         opponent,
                         not max_turn,
