@@ -13,6 +13,10 @@ sync:
     .venv/bin/python -m pip install -r requirements.txt
 
 
+validate:
+    .venv/bin/python validate_submission.py agents/student_agent.py --static_only
+
+
 freeze:
      .venv/bin/python -m pip freeze > requirements.txt
 
