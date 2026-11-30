@@ -288,9 +288,52 @@ class BitboardSearchTests(unittest.TestCase):
             patch.object(self.agent, "store_tt_entry") as store,
         ):
             with self.assertRaises(TimeoutError):
-                search(1, 2, True, 0, 1, -inf, -1, self.state)
+                search(1, 2, True, 0, 2, -inf, -1, self.state)
             store.assert_not_called()
         self.assertEqual(self.agent.killer_moves, {})
+
+    def test_last_ply_evaluates_children_without_recursion_or_leaf_cache_entries(self):
+        for max_turn in (True, False):
+            with self.subTest(max_turn=max_turn):
+                self.agent.tt.clear()
+                self.agent.deadline = inf
+                legal = self.state.get_valid_moves(
+                    max_turn,
+                    allow_moves=True,
+                    bitboard_index=self.agent.bitboard_index,
+                    move_library=self.agent.move_library,
+                )
+                search = self.agent.minimax
+                with (
+                    patch.object(self.agent, "minimax", side_effect=AssertionError("recursion")),
+                    patch.object(self.agent, "check_winner", return_value=0),
+                    patch.object(self.agent, "eval", side_effect=range(len(legal))) as evaluate,
+                ):
+                    result = search(1, 2, max_turn, 0, 1, -inf, inf, self.state)
+                expected = (legal[-1], len(legal) - 1) if max_turn else (legal[0], 0)
+                self.assertEqual(result, expected)
+                self.assertEqual(evaluate.call_count, len(legal))
+                self.assertEqual(len(self.agent.tt), 1)
+
+    def test_expiry_in_direct_leaf_eval_skips_parent_bookkeeping_and_cache_write(self):
+        self.agent.deadline = 1
+        clock = [0]
+
+        def slow_eval(state):
+            clock[0] = 2
+            return 0
+
+        with (
+            patch("agents.student_agent.time.perf_counter", side_effect=lambda: clock[0]),
+            patch.object(self.agent, "check_winner", return_value=0),
+            patch.object(self.agent, "eval", side_effect=slow_eval),
+            patch.object(self.agent, "store_tt_entry") as store,
+        ):
+            with self.assertRaises(TimeoutError):
+                self.agent.minimax(1, 2, True, 0, 1, -inf, -1, self.state)
+            store.assert_not_called()
+        self.assertEqual(self.agent.killer_moves, {})
+        self.assertEqual(self.agent.history, {True: {}, False: {}})
 
     def test_timeout_keeps_move_from_last_completed_depth(self):
         move = self.state.get_valid_moves(
