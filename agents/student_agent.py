@@ -59,8 +59,22 @@ class BitBoardState:
         Returns (my, opponent) top views of bitboard state.
         """
 
-        my_small, my_medium, my_large, opp_small, opp_medium, opp_large = self.visible_layers()
-        return my_small | my_medium | my_large, opp_small | opp_medium | opp_large
+        mask = BitBoardCodec.GOBLET_MASK
+
+        all_large = self.my_large | self.opp_large
+        all_medium = self.my_medium | self.opp_medium
+
+        medium_visible = mask & ~all_large
+        small_visible = medium_visible & ~all_medium
+
+        return (
+            (self.my_large & mask)
+            | (self.my_medium & medium_visible)
+            | (self.my_small & small_visible),
+            (self.opp_large & mask)
+            | (self.opp_medium & medium_visible)
+            | (self.opp_small & small_visible),
+        )
 
     def visible_layers(self) -> tuple[int, int, int, int, int, int]:
         """
