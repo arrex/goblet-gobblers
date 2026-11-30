@@ -18,8 +18,6 @@ from constants import BOARD_SIZE, LARGE, MEDIUM, OBSTACLE, SMALL, STEP_TIME_LIMI
 from helpers import Move
 from store import register_agent
 
-logger = logging.getLogger(__name__)
-
 
 @dataclass(frozen=True, slots=True)
 class BitBoardState:
@@ -344,6 +342,8 @@ class StudentAgent(Agent):
         super().__init__()
         self.name = "StudentAgent"  # do not modify name
 
+        self.logger = logging.getLogger(__name__)
+
         self.deadline = 0
         self.cutoff = 0.95 * STEP_TIME_LIMIT  # give 100 ms of headroom
 
@@ -519,8 +519,8 @@ class StudentAgent(Agent):
 
             depth_limit += 1
 
-        logger.debug("Evals: %d, depth limit: %d", self.eval_cnt, depth_limit)
-        logger.debug(
+        self.logger.debug("Evals: %d, depth limit: %d", self.eval_cnt, depth_limit)
+        self.logger.debug(
             "TT cache: %d/%d cumulative=%s",
             len(self.tt),
             self.TT_CACHE_CAP,
@@ -529,7 +529,7 @@ class StudentAgent(Agent):
 
         if best_move is None:  # timed out during depth 1
             return self._fallback(board, reserves, player)
-        logger.debug("======================")
+        self.logger.debug("======================")
 
         return best_move
 
