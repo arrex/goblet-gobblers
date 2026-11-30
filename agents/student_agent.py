@@ -802,6 +802,9 @@ class StudentAgent(Agent):
             elif winner == opponent:
                 # losing later is better than losing earlier
                 score = -999_999 - remaining_depth
+            elif depth_left == 1:
+                # child is a leaf node -> skip recursion overhead
+                score = self.eval(new_bitboard_state)
             else:
                 # search later moves with a narrow window -> the first gets a full search
                 search_alpha, search_beta = alpha, beta
