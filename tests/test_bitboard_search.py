@@ -6,13 +6,13 @@ from math import inf
 from unittest.mock import patch
 
 import helpers
-from agents.student_agent import BitBoardSerde, Bound, StudentAgent, TTEntry
+from agents.student_agent import BitBoardCodec, Bound, StudentAgent, TTEntry
 
 
 class BitboardSearchTests(unittest.TestCase):
     def setUp(self):
         self.board, self.reserves, _, _ = helpers.new_game(4)
-        self.state = BitBoardSerde.serialize(self.board, self.reserves, 1, 2)
+        self.state = BitBoardCodec.serialize(self.board, self.reserves, 1, 2)
         self.agent = StudentAgent()
         self.agent.cutoff = 0.05
 
@@ -78,7 +78,7 @@ class BitboardSearchTests(unittest.TestCase):
     def test_winning_scores_keep_the_requested_depth_bonus(self):
         board = self.board.copy()
         board[0, :3, 2] = 1
-        state = BitBoardSerde.serialize(board, self.reserves, 1, 2)
+        state = BitBoardCodec.serialize(board, self.reserves, 1, 2)
         self.agent.deadline = inf
         for depth in (1, 2, 1):
             _, score = self.agent.minimax(1, 2, True, 0, depth, -inf, inf, state)

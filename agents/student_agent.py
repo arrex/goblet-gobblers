@@ -72,15 +72,15 @@ class BitBoardState:
 
         return (
             # small goblets only visible if not larger (large or med) goblets covering it
-            self.my_small & BitBoardSerde.GOBLET_MASK & ~(all_large | all_medium),
+            self.my_small & BitBoardCodec.GOBLET_MASK & ~(all_large | all_medium),
             # med goblets only visible if no larger (large) goblets covering it
-            self.my_medium & BitBoardSerde.GOBLET_MASK & ~all_large,
+            self.my_medium & BitBoardCodec.GOBLET_MASK & ~all_large,
             # large goblets always visible
-            self.my_large & BitBoardSerde.GOBLET_MASK,
+            self.my_large & BitBoardCodec.GOBLET_MASK,
             # do the same for opponent
-            self.opp_small & BitBoardSerde.GOBLET_MASK & ~(all_large | all_medium),
-            self.opp_medium & BitBoardSerde.GOBLET_MASK & ~all_large,
-            self.opp_large & BitBoardSerde.GOBLET_MASK,
+            self.opp_small & BitBoardCodec.GOBLET_MASK & ~(all_large | all_medium),
+            self.opp_medium & BitBoardCodec.GOBLET_MASK & ~all_large,
+            self.opp_large & BitBoardCodec.GOBLET_MASK,
         )
 
     def get_valid_moves(self, player: bool, allow_moves: Optional[bool] = None) -> list[Move]:
@@ -92,11 +92,11 @@ class BitBoardState:
         if allow_moves is None:
             allow_moves = constants.ALLOW_MOVES
 
-        obstacles = (self.my_small >> 1) & BitBoardSerde.GOBLET_MASK
-        available_cells = BitBoardSerde.GOBLET_MASK & ~obstacles
-        all_small = (self.my_small | self.opp_small) & BitBoardSerde.GOBLET_MASK
-        all_medium = (self.my_medium | self.opp_medium) & BitBoardSerde.GOBLET_MASK
-        all_large = (self.my_large | self.opp_large) & BitBoardSerde.GOBLET_MASK
+        obstacles = (self.my_small >> 1) & BitBoardCodec.GOBLET_MASK
+        available_cells = BitBoardCodec.GOBLET_MASK & ~obstacles
+        all_small = (self.my_small | self.opp_small) & BitBoardCodec.GOBLET_MASK
+        all_medium = (self.my_medium | self.opp_medium) & BitBoardCodec.GOBLET_MASK
+        all_large = (self.my_large | self.opp_large) & BitBoardCodec.GOBLET_MASK
 
         destinations: list[list[tuple[int, int]]] = []
         for dest_mask in [
@@ -112,7 +112,7 @@ class BitBoardState:
                 cell_bit = dest_mask & -dest_mask
                 # div by 2 bc 2-bit segments
                 cell = (cell_bit.bit_length() - 1) // 2
-                cells.append(BitBoardSerde.CELLS[cell])
+                cells.append(BitBoardCodec.CELLS[cell])
                 # remove destination from mask
                 dest_mask ^= cell_bit
             destinations.append(cells)
@@ -144,7 +144,7 @@ class BitBoardState:
         while sources:
             source_bit = sources & -sources
             cell = (source_bit.bit_length() - 1) // 2
-            src = BitBoardSerde.CELLS[cell]
+            src = BitBoardCodec.CELLS[cell]
 
             if my_large & source_bit:
                 size = LARGE
@@ -235,7 +235,7 @@ class BitBoardState:
         )
 
 
-class BitBoardSerde:
+class BitBoardCodec:
     """
     Class to convert numpy board and reserves represetnation to binary format.
     """
@@ -268,14 +268,14 @@ class BitBoardSerde:
             # check any arbitrary size to find obstacle
             if slots[SMALL] == OBSTACLE:
                 for field in range(len(layers)):
-                    layers[field] |= BitBoardSerde.BLOCKED << shift
+                    layers[field] |= BitBoardCodec.BLOCKED << shift
                 continue
 
             for size, owner in enumerate(slots):
                 if owner == player:
-                    layers[size] |= BitBoardSerde.GOBLET << shift
+                    layers[size] |= BitBoardCodec.GOBLET << shift
                 elif owner == opponent:
-                    layers[3 + size] |= BitBoardSerde.GOBLET << shift
+                    layers[3 + size] |= BitBoardCodec.GOBLET << shift
 
         return BitBoardState(
             my_small=layers[0],
@@ -388,12 +388,12 @@ class StudentAgent(Agent):
         # and goblet low bit into prev cell's high bit pos
         #
         # then, can use goblet mask (on low bits) to find obstacle
-        obstacles = (state.my_small >> 1) & BitBoardSerde.GOBLET_MASK
+        obstacles = (state.my_small >> 1) & BitBoardCodec.GOBLET_MASK
 
         self.valid_lines = []
         # winning lines = all possible lines
         # valid lines = lines excluding obstacle
-        for mask in BitBoardSerde.WINNING_LINES:
+        for mask in BitBoardCodec.WINNING_LINES:
             if not mask & obstacles:
                 self.valid_lines.append(mask)
 
@@ -462,10 +462,10 @@ class StudentAgent(Agent):
 
         # check all opp lines first even if the mover also completed a line bc
         # uncovering opp line leads to loss
-        for line in BitBoardSerde.WINNING_LINES:
+        for line in BitBoardCodec.WINNING_LINES:
             if other_top_view & line == line:
                 return other_player
-        for line in BitBoardSerde.WINNING_LINES:
+        for line in BitBoardCodec.WINNING_LINES:
             if mover_top_view & line == line:
                 return last_mover
 
@@ -499,7 +499,7 @@ class StudentAgent(Agent):
         # running gc explicitly gives us granular control
         gc.collect()
 
-        bitboard_state = BitBoardSerde.serialize(board, reserves, player, opponent)
+        bitboard_state = BitBoardCodec.serialize(board, reserves, player, opponent)
 
         # use ids to search for best move
         depth_limit, best_move = 1, None
