@@ -8,14 +8,14 @@ import numpy as np
 
 import constants
 import helpers
-from agents.student_agent import BitBoardSerde
+from agents.student_agent import BitBoardCodec
 from constants import BOARD_SIZE, LARGE, MEDIUM, OBSTACLE, SMALL
 
 
 class BitboardMoveParityTests(unittest.TestCase):
     def assert_moves_match(self, board, reserves):
         for root_player in (1, 2):
-            state = BitBoardSerde.serialize(board, reserves, root_player, 3 - root_player)
+            state = BitBoardCodec.serialize(board, reserves, root_player, 3 - root_player)
             for mover in (1, 2):
                 for allow_moves in (False, True, None):
                     expected = helpers.get_valid_moves(board, reserves, mover, allow_moves)
@@ -76,7 +76,7 @@ class BitboardMoveParityTests(unittest.TestCase):
             for seed in range(16):
                 board, reserves, _, _ = helpers.new_game(seed)
                 states = {
-                    player: BitBoardSerde.serialize(board, reserves, player, 3 - player)
+                    player: BitBoardCodec.serialize(board, reserves, player, 3 - player)
                     for player in (1, 2)
                 }
                 rng = np.random.default_rng(seed + 82)
@@ -89,7 +89,7 @@ class BitboardMoveParityTests(unittest.TestCase):
                             state.get_valid_moves(mover == root_player, allow_moves), expected
                         )
                         self.assertEqual(
-                            state, BitBoardSerde.serialize(board, reserves, root_player, 3 - root_player)
+                            state, BitBoardCodec.serialize(board, reserves, root_player, 3 - root_player)
                         )
                     if not expected:
                         break

@@ -54,7 +54,7 @@ def benchmark_eval(cls, positions):
         args = (board.copy(), reserves.copy(), player, 3 - player)
         parameter_count = len(inspect.signature(evaluate).parameters)
         if parameter_count == 1:
-            serde = sys.modules[cls.__module__].BitBoardSerde
+            serde = sys.modules[cls.__module__].BitBoardCodec
             args = (serde.serialize(*args),)
         elif parameter_count == 3:
             args = (args[0], player, 3 - player)
