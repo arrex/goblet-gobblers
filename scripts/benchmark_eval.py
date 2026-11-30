@@ -45,14 +45,18 @@ def make_positions():
 
 def benchmark_eval(cls, positions):
     times = defaultdict(list)
+    agent = cls()
+    evaluate = agent.eval
+    parameter_count = len(inspect.signature(evaluate).parameters)
 
     for phase, board, reserves, player in positions:
-        agent = cls()  # A fresh agent keeps obstacle-dependent caches isolated.
-        evaluate = agent.eval
+        # Reuse expensive position-independent tables, but rebuild obstacle-specific
+        # evaluation data during the untimed warmup for each position.
+        if hasattr(agent, "board_scanned"):
+            agent.board_scanned = False
 
         # Prepare each agent's input format outside the measured section.
         args = (board.copy(), reserves.copy(), player, 3 - player)
-        parameter_count = len(inspect.signature(evaluate).parameters)
         if parameter_count == 1:
             serde = sys.modules[cls.__module__].BitBoardCodec
             args = (serde.serialize(*args),)
