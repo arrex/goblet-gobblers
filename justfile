@@ -45,7 +45,7 @@ autoplay strict="false" agent=DEFAULT_AGENT:
 
 
 backtest workers="4" seeds="12" strict="false":
-    .venv/bin/python tuning/round_robin.py --backtest --workers {{quote(workers)}} --seeds {{quote(seeds)}} {{ if strict == "true" { "--strict" } else { "" } }}
+    .venv/bin/python tuning/round_robin.py --backtest --dir backtest --workers {{quote(workers)}} --seeds {{quote(seeds)}} {{ if strict == "true" { "--strict" } else { "" } }}
 
 
 profile limit="25" output="":
