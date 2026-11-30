@@ -446,7 +446,7 @@ class StudentAgent(Agent):
                 bitboard |= occupied << (2 * cell)
 
             # compute feature counts for given bitboard
-            counts = [0] * (BOARD_SIZE + 1) # so we can treat as 1-indexed
+            counts = [0] * (BOARD_SIZE + 1)  # so we can treat as 1-indexed
             touched = control = 0
 
             for line, line_bit, control_mask_shift in indexed_lines:
@@ -460,7 +460,9 @@ class StudentAgent(Agent):
                 # e.g. cnt = 4 -> 1 << 4 = 0b10000 -> sub 1 -> 0b1111 so bit_count() returns 4
                 control |= ((1 << count) - 1) << control_mask_shift
 
-            self.bitboard_to_features[bitboard] = BitboardFeatureEntry(*counts[1:], touched, control)
+            self.bitboard_to_features[bitboard] = BitboardFeatureEntry(
+                *counts[1:], touched, control
+            )
 
         self.logger.debug(
             "Filled bitboard to features table in %.3f s", time.perf_counter() - start
