@@ -83,7 +83,13 @@ class BitBoardState:
             self.opp_large & BitBoardCodec.GOBLET_MASK,
         )
 
-    def get_valid_moves(self, player: bool, allow_moves: Optional[bool] = None) -> list[Move]:
+    def get_valid_moves(
+        self,
+        player: bool,
+        bitboard_index: dict[int, "BitboardIndexEntry"],
+        move_library: dict[Tuple[Optional[Tuple[int, int]], Tuple[int, int], int], Move],
+        allow_moves: Optional[bool] = None,
+    ) -> list[Move]:
         """
         Mirror helpers.get_valid_moves() but for bitboard state. I hope this implementation is
         accurate...
@@ -98,24 +104,13 @@ class BitBoardState:
         all_medium = (self.my_medium | self.opp_medium) & BitBoardCodec.GOBLET_MASK
         all_large = (self.my_large | self.opp_large) & BitBoardCodec.GOBLET_MASK
 
-        destinations: list[list[tuple[int, int]]] = []
-        for dest_mask in [
+        destination_masks = (
             # dest must have no goblet of the moving size or larger
             available_cells & ~(all_small | all_medium | all_large),
             available_cells & ~(all_medium | all_large),
             available_cells & ~all_large,
-        ]:
-            cells = []
-            while dest_mask:
-                # find LSB -> leads us to first destination cell when scanning LSB to MSB
-                # same trick used in fenwick trees :)
-                cell_bit = dest_mask & -dest_mask
-                # div by 2 bc 2-bit segments
-                cell = (cell_bit.bit_length() - 1) // 2
-                cells.append(BitBoardCodec.CELLS[cell])
-                # remove destination from mask
-                dest_mask ^= cell_bit
-            destinations.append(cells)
+        )
+        destinations = [bitboard_index[mask].cells for mask in destination_masks]
 
         if player:
             my_reserves = (self.my_small_reserve, self.my_medium_reserve, self.my_large_reserve)
@@ -128,7 +123,7 @@ class BitBoardState:
                 continue
 
             for dest in destinations[size]:
-                moves.append(Move._unchecked(None, dest, size))
+                moves.append(move_library[(None, dest, size)])
 
         if not allow_moves:
             return moves
@@ -155,7 +150,7 @@ class BitBoardState:
 
             # the source is already excluded: its top piece is not smaller than itself.
             for dest in destinations[size]:
-                moves.append(Move._unchecked(src, dest, size))
+                moves.append(move_library[(src, dest, size)])
             sources ^= source_bit
 
         return moves
@@ -318,9 +313,9 @@ class CacheStats:
 
 
 @dataclass(frozen=True, slots=True)
-class BitboardFeatureEntry:
+class BitboardIndexEntry:
     """
-    Entry storing feature values (line counts, control score, etc.) per board.
+    Entry storing line features and occupied cell coordinates for a given bitboard.
 
     We have 10 winning lines on a 4x4 board (without obstacles), so we use lower
     10 bits of each int for `ones`, `twos`, `threes`, `fours`.
@@ -346,12 +341,16 @@ class BitboardFeatureEntry:
     it should be rewarded more.
     """
 
+    # features
     ones: int  # 10 bits
     twos: int  # 10 bits
     threes: int  # 10 bits
     fours: int  # 10 bits
     touched: int  # 10 bits
     control: int  # 40 bits
+
+    # occupied cells
+    cells: list[Tuple[int, int]]  # occupied cells
 
 
 @register_agent("student_agent")  # do not change this string
@@ -419,14 +418,30 @@ class StudentAgent(Agent):
         # challenge: at this point, we have no idea where the obstacle on the board is, so our feature
         # line bit masks presume no obstacle. this is where self.valid_line_bits & self.valid_control_bits
         # come in.
-        self.bitboard_to_features: dict[int, BitboardFeatureEntry] = {}
-        self.init_bitboard_to_features()
+        self.bitboard_index: dict[int, BitboardIndexEntry] = {}
+        self.init_bitboard_index()
+        # index all possible move instances for fast lookups
+        self.move_library: dict[Tuple[Optional[Tuple[int, int]], Tuple[int, int], int], Move] = {}
+        self.init_move_library()
 
         # telemetry
         self.eval_cnt = 0
         self.tt_stats = CacheStats()
 
-    def init_bitboard_to_features(self) -> None:
+    def init_move_library(self) -> None:
+        """
+        Store all possible moves keyed on (source, destination, size).
+        """
+
+        for src in [None] + BitBoardCodec.CELLS:
+            for dest in BitBoardCodec.CELLS:
+                if src == dest:
+                    continue
+
+                for size in (SMALL, MEDIUM, LARGE):
+                    self.move_library[(src, dest, size)] = Move._unchecked(src, dest, size)
+
+    def init_bitboard_index(self) -> None:
         start = time.perf_counter()
 
         # encode:
@@ -438,12 +453,18 @@ class StudentAgent(Agent):
         ]
 
         for mask in range(2 ** (BOARD_SIZE * BOARD_SIZE)):
+            # store occupied cells
+            cells = []
+
             # generate bitboard
             # mask tells us which cells to occupy -> 1 = goblet, 0 = empty
             bitboard = 0
             for cell in range(BOARD_SIZE * BOARD_SIZE):
                 occupied = (mask >> cell) & 1
                 bitboard |= occupied << (2 * cell)
+
+                if occupied:
+                    cells.append(BitBoardCodec.CELLS[cell])
 
             # compute feature counts for given bitboard
             counts = [0] * (BOARD_SIZE + 1)  # so we can treat as 1-indexed
@@ -460,13 +481,11 @@ class StudentAgent(Agent):
                 # e.g. cnt = 4 -> 1 << 4 = 0b10000 -> sub 1 -> 0b1111 so bit_count() returns 4
                 control |= ((1 << count) - 1) << control_mask_shift
 
-            self.bitboard_to_features[bitboard] = BitboardFeatureEntry(
-                *counts[1:], touched, control
+            self.bitboard_index[bitboard] = BitboardIndexEntry(
+                counts[1], counts[2], counts[3], counts[4], touched, control, cells=cells
             )
 
-        self.logger.debug(
-            "Filled bitboard to features table in %.3f s", time.perf_counter() - start
-        )
+        self.logger.debug("Filled bitboard index in %.3f s", time.perf_counter() - start)
 
     def scan_board(self, state: BitBoardState) -> None:
         """
@@ -534,6 +553,10 @@ class StudentAgent(Agent):
         self.tt[tt_key] = entry
 
     def _fallback(self, board, reserves, player) -> Move:
+        """
+        This method should never be needed in theory.
+        """
+
         moves = helpers.get_valid_moves(board, reserves, player, True)
         return moves[0]
 
@@ -556,8 +579,8 @@ class StudentAgent(Agent):
 
         # check all opp lines first even if the mover also completed a line bc
         # uncovering opp line leads to loss
-        other_features = self.bitboard_to_features[other_top_view]
-        mover_features = self.bitboard_to_features[mover_top_view]
+        other_features = self.bitboard_index[other_top_view]
+        mover_features = self.bitboard_index[mover_top_view]
 
         # support 3 length wins for experimentation
         other_wins = other_features.fours if WIN_LENGTH == 4 else other_features.threes
@@ -700,7 +723,12 @@ class StudentAgent(Agent):
             return None, score
 
         # get legal moves
-        moves = state.get_valid_moves(player=max_turn, allow_moves=True)
+        moves = state.get_valid_moves(
+            player=max_turn,
+            allow_moves=True,
+            bitboard_index=self.bitboard_index,
+            move_library=self.move_library,
+        )
         if not moves:
             return None, -inf
 
@@ -881,7 +909,7 @@ class StudentAgent(Agent):
         """
 
         # alias ts so i don't have to type allat
-        features = self.bitboard_to_features
+        features = self.bitboard_index
 
         my_feats = features[my_top_view]
         opp_feats = features[opp_top_view]

@@ -30,7 +30,12 @@ class BitboardSearchTests(unittest.TestCase):
 
     def test_cache_retains_the_deepest_result_for_each_position(self):
         key = self.agent.get_cache_key(self.state, 1, True)
-        move = self.state.get_valid_moves(True, True)[0]
+        move = self.state.get_valid_moves(
+            True,
+            allow_moves=True,
+            bitboard_index=self.agent.bitboard_index,
+            move_library=self.agent.move_library,
+        )[0]
         shallow = TTEntry(None, 0, 10, Bound.EXACT)
         deep = TTEntry(move, 3, 20, Bound.LOWER)
         for entry in (shallow, deep, shallow):
@@ -47,7 +52,12 @@ class BitboardSearchTests(unittest.TestCase):
         self.assertEqual(self.agent.tt_stats.evictions, 1)
 
     def test_matching_depth_scores_and_bounds_can_return_from_cache(self):
-        move = self.state.get_valid_moves(True, True)[-1]
+        move = self.state.get_valid_moves(
+            True,
+            allow_moves=True,
+            bitboard_index=self.agent.bitboard_index,
+            move_library=self.agent.move_library,
+        )[-1]
         for bound, score in ((Bound.EXACT, 7), (Bound.LOWER, 10), (Bound.UPPER, -10)):
             with self.subTest(bound=bound):
                 agent = StudentAgent()
@@ -61,7 +71,12 @@ class BitboardSearchTests(unittest.TestCase):
                 self.assertEqual(agent.tt_stats.returns, 1)
 
     def test_other_depths_supply_a_move_but_never_a_score_or_bound(self):
-        move = self.state.get_valid_moves(True, True)[-1]
+        move = self.state.get_valid_moves(
+            True,
+            allow_moves=True,
+            bitboard_index=self.agent.bitboard_index,
+            move_library=self.agent.move_library,
+        )[-1]
         for depth in (0, 2):
             for bound, score in ((Bound.EXACT, 999), (Bound.LOWER, 999), (Bound.UPPER, -999)):
                 with self.subTest(depth=depth, bound=bound):
@@ -85,7 +100,12 @@ class BitboardSearchTests(unittest.TestCase):
             self.assertEqual(score, 999_999 + depth - 1)
 
     def test_hint_then_four_killers_are_searched_without_duplicates(self):
-        legal = self.state.get_valid_moves(True, True)
+        legal = self.state.get_valid_moves(
+            True,
+            allow_moves=True,
+            bitboard_index=self.agent.bitboard_index,
+            move_library=self.agent.move_library,
+        )
         for hint in (legal[-5], legal[-1]):
             with self.subTest(hint=hint):
                 agent = StudentAgent()
@@ -110,7 +130,12 @@ class BitboardSearchTests(unittest.TestCase):
                 self.assertEqual(searched, preferred + [m for m in legal if m not in preferred])
 
     def test_cutoffs_keep_four_recent_distinct_killers_and_ignore_illegal_ones(self):
-        legal = self.state.get_valid_moves(True, True)
+        legal = self.state.get_valid_moves(
+            True,
+            allow_moves=True,
+            bitboard_index=self.agent.bitboard_index,
+            move_library=self.agent.move_library,
+        )
         _, _, obstacle, _ = helpers.new_game(4)
         illegal = helpers.Move(None, obstacle, 2)
         self.agent.deadline = inf
@@ -134,7 +159,12 @@ class BitboardSearchTests(unittest.TestCase):
             with self.subTest(max_turn=max_turn, depth_left=depth_left):
                 agent = StudentAgent()
                 agent.deadline = inf
-                legal = self.state.get_valid_moves(max_turn, True)
+                legal = self.state.get_valid_moves(
+                    max_turn,
+                    allow_moves=True,
+                    bitboard_index=self.agent.bitboard_index,
+                    move_library=self.agent.move_library,
+                )
                 hint, killer = legal[-3], legal[-4]
                 agent.killer_moves[0] = [killer]
                 agent.tt[agent.get_cache_key(self.state, 1, max_turn)] = TTEntry(
@@ -172,7 +202,12 @@ class BitboardSearchTests(unittest.TestCase):
                 with self.subTest(max_turn=max_turn, initial=initial):
                     agent = StudentAgent()
                     agent.deadline = inf
-                    first = self.state.get_valid_moves(max_turn, True)[0]
+                    first = self.state.get_valid_moves(
+                        max_turn,
+                        allow_moves=True,
+                        bitboard_index=self.agent.bitboard_index,
+                        move_library=self.agent.move_library,
+                    )[0]
                     key = (first.src, first.dest, first.size)
                     if initial:
                         agent.history[max_turn][key] = initial
@@ -183,7 +218,12 @@ class BitboardSearchTests(unittest.TestCase):
                     self.assertEqual(agent.history[not max_turn], {})
 
     def test_history_resets_each_turn_but_survives_deepening(self):
-        move = self.state.get_valid_moves(True, True)[0]
+        move = self.state.get_valid_moves(
+            True,
+            allow_moves=True,
+            bitboard_index=self.agent.bitboard_index,
+            move_library=self.agent.move_library,
+        )[0]
 
         key = (move.src, move.dest, move.size)
 
@@ -253,7 +293,12 @@ class BitboardSearchTests(unittest.TestCase):
         self.assertEqual(self.agent.killer_moves, {})
 
     def test_timeout_keeps_move_from_last_completed_depth(self):
-        move = self.state.get_valid_moves(True, True)[-1]
+        move = self.state.get_valid_moves(
+            True,
+            allow_moves=True,
+            bitboard_index=self.agent.bitboard_index,
+            move_library=self.agent.move_library,
+        )[-1]
         with (
             patch("agents.student_agent.time.perf_counter", return_value=0),
             patch.object(self.agent, "minimax", side_effect=[(move, 0), TimeoutError]) as search,

@@ -59,7 +59,7 @@ class LineFeatureTests(unittest.TestCase):
         rng = np.random.default_rng(3701)
         agent = StudentAgent()
         reference = ReferenceLineCounter()
-        self.assertEqual(len(agent.bitboard_to_features), 1 << 16)
+        self.assertEqual(len(agent.bitboard_index), 1 << 16)
         for obstacle in range(16):
             for _ in range(64):
                 board = rng.integers(0, 3, size=(4, 4, 3), dtype=np.int8)
