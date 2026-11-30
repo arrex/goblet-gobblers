@@ -317,6 +317,43 @@ class CacheStats:
     evictions: int = 0
 
 
+@dataclass(frozen=True, slots=True)
+class BitboardFeatureEntry:
+    """
+    Entry storing feature values (line counts, control score, etc.) per board.
+
+    We have 10 winning lines on a 4x4 board (without obstacles), so we use lower
+    10 bits of each int for `ones`, `twos`, `threes`, `fours`.
+
+    Lines ordering is encoded by order in which _build_lines() returns lines in
+    helpers.py. The ordering is same, so it's already standardized across each
+    feature.
+
+    Touched = which lines contain at least one piece given bitboard. Encodes same
+    line ordering as _build_lines() from helpers.py. We use this to as a bit mask
+    to compute for e.g. "how many lines contain a large piece from the opponent?":
+
+    num_lines = state[opp_large].touched.bit_count()
+
+    Control = unary encoding of each line. This means each line gets 4 bits. With
+    4 cells per line and 10 lines, that means 40 bits total. We use this to
+    efficiently compute control score:
+
+    control_score = control.bit_count()
+
+    Goblets contributing to 2 or 3 lines will be counted 2 or 3 times respectively
+    which models the idea that if a goblet contributes to many winning lines, then
+    it should be rewarded more.
+    """
+
+    ones: int  # 10 bits
+    twos: int  # 10 bits
+    threes: int  # 10 bits
+    fours: int  # 10 bits
+    touched: int  # 10 bits
+    control: int  # 40 bits
+
+
 @register_agent("student_agent")  # do not change this string
 class StudentAgent(Agent):
     def __init__(
@@ -348,7 +385,8 @@ class StudentAgent(Agent):
         self.cutoff = 0.95 * STEP_TIME_LIMIT  # give 100 ms of headroom
 
         self.board_scanned = False
-        self.valid_lines = []  # 2-bit cell masks excluding obstacle lines
+        self.valid_line_bits = 0  # which lines are not blocked by obstacle
+        self.valid_control_bits = 0  # '1111' segment if line not blocked by obstacle, else '0000'
         self.eval_weights = [
             float(weight)
             for weight in (
@@ -372,10 +410,61 @@ class StudentAgent(Agent):
         self.killer_moves: dict[int, list[Move]] = {}
         # one dict for max player, one for min player -> val = dict = maps move to cutoff freq
         self.history: dict[bool, dict[tuple, int]] = {True: {}, False: {}}
+        # index every possible player bitboard state and calculate values of features
+        #
+        # this is to spend some of the 30s budget upon init to do work, so when we are actually playing
+        # the game, our agent can simply lookup in this table and get the values of all the features
+        # in constant time
+        #
+        # challenge: at this point, we have no idea where the obstacle on the board is, so our feature
+        # line bit masks presume no obstacle. this is where self.valid_line_bits & self.valid_control_bits
+        # come in.
+        self.bitboard_to_features: dict[int, BitboardFeatureEntry] = {}
+        self.init_bitboard_to_features()
 
         # telemetry
         self.eval_cnt = 0
         self.tt_stats = CacheStats()
+
+    def init_bitboard_to_features(self) -> None:
+        start = time.perf_counter()
+
+        # encode:
+        # - line
+        # - bitmask identifying line for line-packed features (ones, twos, threes, fours, touched)
+        # - start bit for control segment of curr line
+        indexed_lines = [
+            (line, 1 << index, 4 * index) for index, line in enumerate(BitBoardCodec.WINNING_LINES)
+        ]
+
+        for mask in range(2 ** (BOARD_SIZE * BOARD_SIZE)):
+            # generate bitboard
+            # mask tells us which cells to occupy -> 1 = goblet, 0 = empty
+            bitboard = 0
+            for cell in range(BOARD_SIZE * BOARD_SIZE):
+                occupied = (mask >> cell) & 1
+                bitboard |= occupied << (2 * cell)
+
+            # compute feature counts for given bitboard
+            counts = [0] * (BOARD_SIZE + 1) # so we can treat as 1-indexed
+            touched = control = 0
+
+            for line, line_bit, control_mask_shift in indexed_lines:
+                count = (bitboard & line).bit_count()
+
+                if count > 0:
+                    counts[count] |= line_bit
+                    touched |= line_bit
+
+                # control mask does not care about positioning, only about count
+                # e.g. cnt = 4 -> 1 << 4 = 0b10000 -> sub 1 -> 0b1111 so bit_count() returns 4
+                control |= ((1 << count) - 1) << control_mask_shift
+
+            self.bitboard_to_features[bitboard] = BitboardFeatureEntry(*counts[1:], touched, control)
+
+        self.logger.debug(
+            "Filled bitboard to features table in %.3f s", time.perf_counter() - start
+        )
 
     def scan_board(self, state: BitBoardState) -> None:
         """
@@ -390,12 +479,15 @@ class StudentAgent(Agent):
         # then, can use goblet mask (on low bits) to find obstacle
         obstacles = (state.my_small >> 1) & BitBoardCodec.GOBLET_MASK
 
-        self.valid_lines = []
+        self.valid_line_bits = 0
+        self.valid_control_bits = 0
+
         # winning lines = all possible lines
         # valid lines = lines excluding obstacle
-        for mask in BitBoardCodec.WINNING_LINES:
+        for index, mask in enumerate(BitBoardCodec.WINNING_LINES):
             if not mask & obstacles:
-                self.valid_lines.append(mask)
+                self.valid_line_bits |= 1 << index
+                self.valid_control_bits |= 0xF << (4 * index)
 
     def get_cache_key(self, state: BitBoardState, player: int, max_turn: bool) -> bytes:
         """
@@ -462,12 +554,17 @@ class StudentAgent(Agent):
 
         # check all opp lines first even if the mover also completed a line bc
         # uncovering opp line leads to loss
-        for line in BitBoardCodec.WINNING_LINES:
-            if other_top_view & line == line:
-                return other_player
-        for line in BitBoardCodec.WINNING_LINES:
-            if mover_top_view & line == line:
-                return last_mover
+        other_features = self.bitboard_to_features[other_top_view]
+        mover_features = self.bitboard_to_features[mover_top_view]
+
+        # support 3 length wins for experimentation
+        other_wins = other_features.fours if WIN_LENGTH == 4 else other_features.threes
+        mover_wins = mover_features.fours if WIN_LENGTH == 4 else mover_features.threes
+
+        if other_wins:
+            return other_player
+        if mover_wins:
+            return last_mover
 
         return 0
 
@@ -780,32 +877,32 @@ class StudentAgent(Agent):
 
         Vulnerable masks contain visible pieces coverable by enemy reserves.
         """
-        counter = [0] * (WIN_LENGTH + 1)
-        vulnerable_twos = vulnerable_threes = 0
-        control = 0
 
-        for line in self.valid_lines:
-            my_count = (my_top_view & line).bit_count()
-            opp_count = (opp_top_view & line).bit_count()
-            control += my_count - opp_count
+        # alias ts so i don't have to type allat
+        features = self.bitboard_to_features
 
-            if not opp_large & line:
-                counter[my_count] += 1
-                if my_vulnerable_top_view & line:
-                    if my_count == 2:
-                        vulnerable_twos += 1
-                    elif my_count == 3:
-                        vulnerable_threes += 1
+        my_feats = features[my_top_view]
+        opp_feats = features[opp_top_view]
 
-            if not my_large & line:
-                counter[opp_count] -= 1
-                if opp_vulnerable_top_view & line:
-                    if opp_count == 2:
-                        vulnerable_twos -= 1
-                    elif opp_count == 3:
-                        vulnerable_threes -= 1
+        # my open lines are lines that are firstly valid, and lines not containing an opp's large goblet
+        my_open = self.valid_line_bits & ~features[opp_large].touched
+        # same idea for opponent
+        opp_open = self.valid_line_bits & ~features[my_large].touched
 
-        return counter[1], counter[2], counter[3], vulnerable_twos, vulnerable_threes, control
+        my_vulnerable = my_open & features[my_vulnerable_top_view].touched
+        opp_vulnerable = opp_open & features[opp_vulnerable_top_view].touched
+
+        return (
+            (my_feats.ones & my_open).bit_count() - (opp_feats.ones & opp_open).bit_count(),
+            (my_feats.twos & my_open).bit_count() - (opp_feats.twos & opp_open).bit_count(),
+            (my_feats.threes & my_open).bit_count() - (opp_feats.threes & opp_open).bit_count(),
+            (my_feats.twos & my_vulnerable).bit_count()
+            - (opp_feats.twos & opp_vulnerable).bit_count(),
+            (my_feats.threes & my_vulnerable).bit_count()
+            - (opp_feats.threes & opp_vulnerable).bit_count(),
+            (my_feats.control & self.valid_control_bits).bit_count()
+            - (opp_feats.control & self.valid_control_bits).bit_count(),
+        )
 
     def eval(self, state: BitBoardState) -> float:
         self.eval_cnt += 1
