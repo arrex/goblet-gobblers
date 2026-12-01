@@ -19,7 +19,7 @@ from helpers import Move
 from store import register_agent
 
 
-@dataclass(frozen=True, slots=True)
+@dataclass(slots=True)
 class BitBoardState:
     """
     Bitboard = binary representation of game state. We store 6 bit boards:
@@ -227,7 +227,6 @@ class BitBoardState:
             else:
                 raise ValueError(f"Invalid piece size: {move.size}")
 
-        # new immutable state with executed move
         return BitBoardState(
             my_small,
             my_medium,
