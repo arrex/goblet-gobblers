@@ -355,11 +355,19 @@ class BitboardIndexEntry:
     """
 
     # features
+    # lines w 1 piece
     ones: int  # 10 bits
+    # lines w 2 pieces
     twos: int  # 10 bits
+    # lines w 3 pieces
     threes: int  # 10 bits
+    # lines w 4 pieces
     fours: int  # 10 bits
+    # lines containing at least one piece
     touched: int  # 10 bits
+    # lines w at least one piece outside the line
+    elsewhere: int  # 10 bits
+    # 4-segment per line bitmask marking occupancy count
     control: int  # 40 bits
 
     # occupied cells
@@ -481,10 +489,14 @@ class StudentAgent(Agent):
 
             # compute feature counts for given bitboard
             counts = [0] * (BOARD_SIZE + 1)  # so we can treat as 1-indexed
-            touched = control = 0
+            touched = control = elsewhere = 0
 
             for line, line_bit, control_mask_shift in indexed_lines:
                 count = (bitboard & line).bit_count()
+
+                # clear curr line, check if there is a piece elsewhere
+                if bitboard & ~line:
+                    elsewhere |= line_bit
 
                 if count > 0:
                     counts[count] |= line_bit
@@ -495,7 +507,14 @@ class StudentAgent(Agent):
                 control |= ((1 << count) - 1) << control_mask_shift
 
             self.bitboard_index[bitboard] = BitboardIndexEntry(
-                counts[1], counts[2], counts[3], counts[4], touched, control, cells=cells
+                counts[1],
+                counts[2],
+                counts[3],
+                counts[4],
+                touched,
+                elsewhere,
+                control,
+                cells,
             )
 
         self.logger.debug("Filled bitboard index in %.3f s", time.perf_counter() - start)
@@ -909,12 +928,15 @@ class StudentAgent(Agent):
 
     def count_lines(
         self,
-        my_top_view: int,
-        opp_top_view: int,
+        state: BitBoardState,
+        my_small: int,
+        my_medium: int,
+        my_large: int,
+        opp_small: int,
+        opp_medium: int,
+        opp_large: int,
         my_vulnerable_top_view: int,
         opp_vulnerable_top_view: int,
-        my_large: int,
-        opp_large: int,
     ) -> tuple[int, int, int, int, int, int]:
         """
         Count both players' lines and returns diff between "me" and "opponent".
@@ -922,10 +944,17 @@ class StudentAgent(Agent):
         Large enemy pieces block line features, but never the control count.
 
         Vulnerable masks contain visible pieces coverable by enemy reserves or visible pieces.
+
+        Three piece lines require a suitable reserve piece or a visible source elsewhere on the
+        board. This can lead to rewarding moves that uncover an opponent win, but we will never
+        actually take that move as search will filter it out.
         """
 
         # alias ts so i don't have to type allat
         features = self.bitboard_index
+
+        my_top_view = my_small | my_medium | my_large
+        opp_top_view = opp_small | opp_medium | opp_large
 
         my_feats = features[my_top_view]
         opp_feats = features[opp_top_view]
@@ -938,14 +967,41 @@ class StudentAgent(Agent):
         my_vulnerable = my_open & features[my_vulnerable_top_view].touched
         opp_vulnerable = opp_open & features[opp_vulnerable_top_view].touched
 
+        my_threes = my_feats.threes & my_open
+        opp_threes = opp_feats.threes & opp_open
+
+        # combine line masks for sources that can cover the missing cell
+        if my_threes and state.my_large_reserve <= 0:
+            large_available = features[my_large].elsewhere
+            medium_available = my_open if state.my_medium_reserve else features[my_medium].elsewhere
+            small_available = my_open if state.my_small_reserve else features[my_small].elsewhere
+
+            my_threes &= (
+                large_available
+                | (medium_available & ~features[opp_medium].touched)
+                | (small_available & ~features[opp_small | opp_medium].touched)
+            )
+
+        if opp_threes and state.opp_large_reserve <= 0:
+            large_available = features[opp_large].elsewhere
+            medium_available = (
+                opp_open if state.opp_medium_reserve else features[opp_medium].elsewhere
+            )
+            small_available = opp_open if state.opp_small_reserve else features[opp_small].elsewhere
+
+            opp_threes &= (
+                large_available
+                | (medium_available & ~features[my_medium].touched)
+                | (small_available & ~features[my_small | my_medium].touched)
+            )
+
         return (
             (my_feats.ones & my_open).bit_count() - (opp_feats.ones & opp_open).bit_count(),
             (my_feats.twos & my_open).bit_count() - (opp_feats.twos & opp_open).bit_count(),
-            (my_feats.threes & my_open).bit_count() - (opp_feats.threes & opp_open).bit_count(),
+            my_threes.bit_count() - opp_threes.bit_count(),
             (my_feats.twos & my_vulnerable).bit_count()
             - (opp_feats.twos & opp_vulnerable).bit_count(),
-            (my_feats.threes & my_vulnerable).bit_count()
-            - (opp_feats.threes & opp_vulnerable).bit_count(),
+            (my_threes & my_vulnerable).bit_count() - (opp_threes & opp_vulnerable).bit_count(),
             (my_feats.control & self.valid_control_bits).bit_count()
             - (opp_feats.control & self.valid_control_bits).bit_count(),
         )
@@ -973,12 +1029,15 @@ class StudentAgent(Agent):
             opp_vulnerable = opp_small
 
         ones, twos, threes, vulnerable_twos, vulnerable_threes, control = self.count_lines(
-            my_small | my_medium | my_large,
-            opp_small | opp_medium | opp_large,
+            state,
+            my_small,
+            my_medium,
+            my_large,
+            opp_small,
+            opp_medium,
+            opp_large,
             my_vulnerable,
             opp_vulnerable,
-            my_large,
-            opp_large,
         )
 
         weights = self.eval_weights
