@@ -959,37 +959,26 @@ class StudentAgent(Agent):
 
         my_small, my_medium, my_large, opp_small, opp_medium, opp_large = state.visible_layers()
 
-        my_reserves = (
-            state.my_small_reserve,
-            state.my_medium_reserve,
-            state.my_large_reserve,
-        )
-        opp_reserves = (
-            state.opp_small_reserve,
-            state.opp_medium_reserve,
-            state.opp_large_reserve,
-        )
-
         # vulnerable pieces on board considers only larger pieces in adversary's reserve
         my_vulnerable = 0
-        if opp_reserves[LARGE] > 0:
+        if state.opp_large_reserve > 0:
             my_vulnerable = my_small | my_medium
-        elif opp_reserves[MEDIUM] > 0:
+        elif state.opp_medium_reserve > 0:
             my_vulnerable = my_small
 
         opp_vulnerable = 0
-        if my_reserves[LARGE] > 0:
+        if state.my_large_reserve > 0:
             opp_vulnerable = opp_small | opp_medium
-        elif my_reserves[MEDIUM] > 0:
+        elif state.my_medium_reserve > 0:
             opp_vulnerable = opp_small
 
         ones, twos, threes, vulnerable_twos, vulnerable_threes, control = self.count_lines(
-            my_top_view=my_small | my_medium | my_large,
-            opp_top_view=opp_small | opp_medium | opp_large,
-            my_vulnerable_top_view=my_vulnerable,
-            opp_vulnerable_top_view=opp_vulnerable,
-            my_large=my_large,
-            opp_large=opp_large,
+            my_small | my_medium | my_large,
+            opp_small | opp_medium | opp_large,
+            my_vulnerable,
+            opp_vulnerable,
+            my_large,
+            opp_large,
         )
 
         weights = self.eval_weights
@@ -998,9 +987,9 @@ class StudentAgent(Agent):
             + twos * weights[1]
             + ones * weights[2]
             + control * weights[3]
-            + (my_reserves[LARGE] - opp_reserves[LARGE]) * weights[4]
-            + (my_reserves[MEDIUM] - opp_reserves[MEDIUM]) * weights[5]
-            + (my_reserves[SMALL] - opp_reserves[SMALL]) * weights[6]
+            + (state.my_large_reserve - state.opp_large_reserve) * weights[4]
+            + (state.my_medium_reserve - state.opp_medium_reserve) * weights[5]
+            + (state.my_small_reserve - state.opp_small_reserve) * weights[6]
             + vulnerable_threes * weights[7]
             + vulnerable_twos * weights[8]
         )
