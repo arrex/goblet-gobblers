@@ -921,7 +921,7 @@ class StudentAgent(Agent):
 
         Large enemy pieces block line features, but never the control count.
 
-        Vulnerable masks contain visible pieces coverable by enemy reserves.
+        Vulnerable masks contain visible pieces coverable by enemy reserves or visible pieces.
         """
 
         # alias ts so i don't have to type allat
@@ -959,17 +959,17 @@ class StudentAgent(Agent):
 
         my_small, my_medium, my_large, opp_small, opp_medium, opp_large = state.visible_layers()
 
-        # vulnerable pieces on board considers only larger pieces in adversary's reserve
+        # larger enemy pieces can cover from reserve or move from the board.
         my_vulnerable = 0
-        if state.opp_large_reserve > 0:
+        if state.opp_large_reserve > 0 or opp_large:
             my_vulnerable = my_small | my_medium
-        elif state.opp_medium_reserve > 0:
+        elif state.opp_medium_reserve > 0 or opp_medium:
             my_vulnerable = my_small
 
         opp_vulnerable = 0
-        if state.my_large_reserve > 0:
+        if state.my_large_reserve > 0 or my_large:
             opp_vulnerable = opp_small | opp_medium
-        elif state.my_medium_reserve > 0:
+        elif state.my_medium_reserve > 0 or my_medium:
             opp_vulnerable = opp_small
 
         ones, twos, threes, vulnerable_twos, vulnerable_threes, control = self.count_lines(
