@@ -62,3 +62,7 @@ bench-cache agent="student_agent" steps="12":
 
 rr workers="4" seeds="12" strict="false":
     .venv/bin/python tuning/round_robin.py --workers {{quote(workers)}} --seeds {{quote(seeds)}} {{ if strict == "true" { "--strict" } else { "" } }}
+
+
+tune-weights mode="search" run="results/weights" hours="8" workers="4" validation_workers="2":
+    .venv/bin/python -u scripts/tune_weights.py --run {{quote(run)}} --mode {{quote(mode)}} --hours {{quote(hours)}} --workers {{quote(workers)}} --validation-workers {{quote(validation_workers)}}
