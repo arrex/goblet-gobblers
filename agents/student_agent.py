@@ -1,5 +1,4 @@
 import gc
-import logging
 import time
 from collections import OrderedDict
 from dataclasses import dataclass
@@ -315,16 +314,6 @@ class TTEntry:
     bound: Bound
 
 
-@dataclass(slots=True)
-class CacheStats:
-    lookups: int = 0
-    hits: int = 0
-    depth_hits: int = 0
-    returns: int = 0
-    promotions: int = 0
-    evictions: int = 0
-
-
 @dataclass(frozen=True, slots=True)
 class BitboardIndexEntry:
     """
@@ -399,8 +388,6 @@ class StudentAgent(Agent):
         super().__init__()
         self.name = "StudentAgent"  # do not modify name
 
-        self.logger = logging.getLogger(__name__)
-
         self.deadline = 0
         self.cutoff = 0.95 * STEP_TIME_LIMIT  # give 100 ms of headroom
 
@@ -445,10 +432,6 @@ class StudentAgent(Agent):
         self.move_library: dict[Tuple[Optional[Tuple[int, int]], Tuple[int, int], int], Move] = {}
         self.init_move_library()
 
-        # telemetry
-        self.eval_cnt = 0
-        self.tt_stats = CacheStats()
-
     def init_move_library(self) -> None:
         """
         Store all possible moves keyed on (source, destination, size).
@@ -463,8 +446,6 @@ class StudentAgent(Agent):
                     self.move_library[(src, dest, size)] = Move._unchecked(src, dest, size)
 
     def init_bitboard_index(self) -> None:
-        start = time.perf_counter()
-
         # encode:
         # - line
         # - bitmask identifying line for line-packed features (ones, twos, threes, fours, touched)
@@ -516,8 +497,6 @@ class StudentAgent(Agent):
                 control,
                 cells,
             )
-
-        self.logger.debug("Filled bitboard index in %.3f s", time.perf_counter() - start)
 
     def scan_board(self, state: BitBoardState) -> None:
         """
@@ -579,7 +558,6 @@ class StudentAgent(Agent):
             return
 
         if len(self.tt) >= self.TT_CACHE_CAP and prev is None:
-            self.tt_stats.evictions += 1
             self.tt.popitem(last=False)
 
         self.tt[tt_key] = entry
@@ -641,7 +619,6 @@ class StudentAgent(Agent):
 
         self.deadline = time.perf_counter() + self.cutoff
 
-        self.eval_cnt = 0
         # reset move ordering heuristics each turn
         self.killer_moves.clear()
         # clear history table
@@ -673,17 +650,8 @@ class StudentAgent(Agent):
 
             depth_limit += 1
 
-        self.logger.debug("Evals: %d, depth limit: %d", self.eval_cnt, depth_limit)
-        self.logger.debug(
-            "TT cache: %d/%d cumulative=%s",
-            len(self.tt),
-            self.TT_CACHE_CAP,
-            self.tt_stats,
-        )
-
         if best_move is None:  # timed out during depth 1
             return self._fallback(board, reserves, player)
-        self.logger.debug("======================")
 
         return best_move
 
@@ -708,25 +676,17 @@ class StudentAgent(Agent):
         depth_left = max_depth - curr_depth
         tt_key = self.get_cache_key(state, player, max_turn)
 
-        self.tt_stats.lookups += 1
-
         entry = self.tt.get(tt_key)
-        if entry is not None:
-            self.tt_stats.hits += 1
 
         # look at tt entry bound only if depth matches
         if entry is not None and entry.depth == depth_left:
-            self.tt_stats.depth_hits += 1
-
             if entry.bound == Bound.EXACT:
-                self.tt_stats.returns += 1
                 return entry.move, entry.score
 
             if entry.bound == Bound.LOWER:
                 # if cached score >= beta, MIN already has an eq good or better choice
                 # so we can return early since this branch will be pruned
                 if entry.score >= beta:
-                    self.tt_stats.returns += 1
                     return entry.move, entry.score
 
                 # pre-emptively tighten ab search window
@@ -735,7 +695,6 @@ class StudentAgent(Agent):
                 # if cached score <= alpha, MAX already has an eq good or better choice
                 # so we can return early since this branch will be pruned
                 if entry.score <= alpha:
-                    self.tt_stats.returns += 1
                     return entry.move, entry.score
 
                 # pre-emptively tighten ab search window
@@ -793,12 +752,6 @@ class StudentAgent(Agent):
             legal_killers = [move for move in killer_moves.values() if move is not None]
 
             if hint_move is not None:
-                # promotions count whether the hint moves ahead of the first killer
-                first_move = legal_killers[0] if legal_killers else moves[0]
-
-                if hint_move != first_move:
-                    self.tt_stats.promotions += 1
-
                 moves = [hint_move] + [move for move in legal_killers if move is not hint_move]
             else:
                 moves = legal_killers
@@ -1007,8 +960,6 @@ class StudentAgent(Agent):
         )
 
     def eval(self, state: BitBoardState) -> float:
-        self.eval_cnt += 1
-
         if not self.board_scanned:
             self.scan_board(state)
             self.board_scanned = True
