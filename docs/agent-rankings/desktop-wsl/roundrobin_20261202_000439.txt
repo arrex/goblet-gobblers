@@ -1,0 +1,76 @@
+round robin | 6 agents | 15 matches | 96 games each | rules {'allow_moves': True, 'win_length': 4} | workers 8 | soft_limit 2.0 | strict True
+   1. student_agent   (agents/student_agent.py)
+   2. alphabeta_agent   (backtest/alphabeta_agent.py)
+   3. lmr_agent   (backtest/lmr_agent.py)
+   4. mcts_agent   (backtest/mcts_agent.py)
+   5. mtdf_agent   (backtest/mtdf_agent.py)
+   6. pvs_agent   (backtest/pvs_agent.py)
+game logs: results/roundrobin_20261202_000439_games/ (matchup folders use the agent numbers above; A is the first agent)
+
+[1/15] student_agent  vs  alphabeta_agent
+    student_agent:  71.4%  W41 D55 L0   (15.2 min elapsed)
+    game logs: results/roundrobin_20261202_000439_games/01_vs_02/ (filenames show student_agent's results; look for 'loss')
+[2/15] student_agent  vs  lmr_agent
+    student_agent:  50.5%  W6 D85 L5   (53.5 min elapsed)
+    game logs: results/roundrobin_20261202_000439_games/01_vs_03/ (filenames show student_agent's results; look for 'loss')
+[3/15] student_agent  vs  mcts_agent
+    student_agent:  90.6%  W78 D18 L0   (63.2 min elapsed)
+    game logs: results/roundrobin_20261202_000439_games/01_vs_04/ (filenames show student_agent's results; look for 'loss')
+[4/15] student_agent  vs  mtdf_agent
+    student_agent:  62.0%  W26 D67 L3   (100.1 min elapsed)
+    game logs: results/roundrobin_20261202_000439_games/01_vs_05/ (filenames show student_agent's results; look for 'loss')
+[5/15] student_agent  vs  pvs_agent
+    student_agent:  68.2%  W36 D59 L1   (134.1 min elapsed)
+    game logs: results/roundrobin_20261202_000439_games/01_vs_06/ (filenames show student_agent's results; look for 'loss')
+[6/15] alphabeta_agent  vs  lmr_agent
+    alphabeta_agent:  25.0%  W0 D48 L48   (148.9 min elapsed)
+    game logs: results/roundrobin_20261202_000439_games/02_vs_03/ (filenames show alphabeta_agent's results; look for 'loss')
+[7/15] alphabeta_agent  vs  mcts_agent
+    alphabeta_agent:  54.7%  W21 D63 L12   (149.2 min elapsed)
+    game logs: results/roundrobin_20261202_000439_games/02_vs_04/ (filenames show alphabeta_agent's results; look for 'loss')
+[8/15] alphabeta_agent  vs  mtdf_agent
+    alphabeta_agent:  34.4%  W5 D56 L35   (167.6 min elapsed)
+    game logs: results/roundrobin_20261202_000439_games/02_vs_05/ (filenames show alphabeta_agent's results; look for 'loss')
+[9/15] alphabeta_agent  vs  pvs_agent
+    alphabeta_agent:  28.6%  W2 D51 L43   (184.6 min elapsed)
+    game logs: results/roundrobin_20261202_000439_games/02_vs_06/ (filenames show alphabeta_agent's results; look for 'loss')
+[10/15] lmr_agent  vs  mcts_agent
+    lmr_agent:  91.1%  W79 D17 L0   (194.4 min elapsed)
+    game logs: results/roundrobin_20261202_000439_games/03_vs_04/ (filenames show lmr_agent's results; look for 'loss')
+[11/15] lmr_agent  vs  mtdf_agent
+    lmr_agent:  64.1%  W27 D69 L0   (231.1 min elapsed)
+    game logs: results/roundrobin_20261202_000439_games/03_vs_05/ (filenames show lmr_agent's results; look for 'loss')
+[12/15] lmr_agent  vs  pvs_agent
+    lmr_agent:  60.4%  W26 D64 L6   (265.7 min elapsed)
+    game logs: results/roundrobin_20261202_000439_games/03_vs_06/ (filenames show lmr_agent's results; look for 'loss')
+[13/15] mcts_agent  vs  mtdf_agent
+    mcts_agent:  17.7%  W2 D30 L64   (277.6 min elapsed)
+    game logs: results/roundrobin_20261202_000439_games/04_vs_05/ (filenames show mcts_agent's results; look for 'loss')
+[14/15] mcts_agent  vs  pvs_agent
+    mcts_agent:  16.7%  W3 D26 L67   (289.6 min elapsed)
+    game logs: results/roundrobin_20261202_000439_games/04_vs_06/ (filenames show mcts_agent's results; look for 'loss')
+[15/15] mtdf_agent  vs  pvs_agent
+    mtdf_agent:  56.2%  W17 D74 L5   (328.0 min elapsed)
+    game logs: results/roundrobin_20261202_000439_games/05_vs_06/ (filenames show mtdf_agent's results; look for 'loss')
+
+=== standings (ranked by score) ===
+ #  agent            games     W    D    L   score%    win%   t_max  strikes(soft/illegal/exc)  forfeits
+ 1  student_agent      480   187  284    9    68.5%   39.0%   1.92s  0/0/0                0
+ 2  lmr_agent          480   185  283   12    68.0%   38.5%   1.93s  0/0/0                0
+ 3  mtdf_agent         480   119  296   65    55.6%   24.8%   2.03s  14/0/0                0
+ 4  pvs_agent          480   122  274   84    54.0%   25.4%   2.04s  15/0/0                0
+ 5  alphabeta_agent    480    28  273  179    34.3%    5.8%   0.01s  0/0/0                0
+ 6  mcts_agent         480    17  154  309    19.6%    3.5%   0.08s  0/0/0                0
+
+=== head-to-head: row agent's score % against column agent ===
+         1     2     3     4     5     6
+  1      -    71    51    91    62    68   student_agent
+  2     29     -    25    55    34    29   alphabeta_agent
+  3     49    75     -    91    64    60   lmr_agent
+  4      9    45     9     -    18    17   mcts_agent
+  5     38    66    36    82     -    56   mtdf_agent
+  6     32    71    40    83    44     -   pvs_agent
+
+total time: 328.0 min
+score% = (W + 0.5 D) / games, win% = W / games. With many draws the score sits near 50%,
+so a few points of difference between neighbours is within noise; compare W and L too.
